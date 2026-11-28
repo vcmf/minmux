@@ -2,6 +2,7 @@ import { create, type StateCreator } from "zustand"
 import { leavingView, withView, withoutView, type ViewKind } from "./lib/view-tabs"
 import { moveTo } from "./lib/tab-order"
 import { moveTerminal as moveTerminalPure, type GroupDrop } from "./lib/group-move"
+import { fitsTab, isPeerTab, sessionOrigin, shellOrigin, tabOrigin } from "./lib/origin"
 import type { PeerRef, Session, ShellOption, SshHost, Tab } from "./types"
 import type { PrRef } from "./lib/pr-detail"
 import {
@@ -430,6 +431,15 @@ function splitActivePane(
   const tab = state.tabs.find((t) => t.id === state.activeTabId)
   if (!tab) return {}
   const session = makeSession(opts.shell, opts.cwd, opts.reopen)
+  // A terminal on another machine than this tab's: a tab of its own, never a split (lib/origin).
+  if (shellOrigin(opts.shell) !== tabOrigin(tab, state.sessions)) {
+    const fresh = makeTab(newId(), "", makeLeaf(newId(), session.id), session.id)
+    return {
+      sessions: { ...state.sessions, [session.id]: session },
+      tabs: [...state.tabs, fresh],
+      activeTabId: fresh.id,
+    }
+  }
   // Beside the focused entry's pane.
   const root = splitNode(tab.root, tab.activeEntryId, opts.direction, session.id, newId(), newId())
   return {
@@ -1189,6 +1199,8 @@ export const useStore = create<AppState>()(
         // Inherit the source pane's shell + cwd (WSL → WSL), not the list's first entry.
         const src = state.sessions[tab.activeSessionId]
         // A focused folder: a terminal in that folder (newTerminalSource).
+        // Another minmux's tab: nothing to start there yet (no new pane on that machine).
+        if (isPeerTab(tab, state.sessions)) return {}
         const from = newTerminalSource(state, tab, fallback)
         if (!from) return {}
         const { shell, cwd } = from
@@ -1243,6 +1255,7 @@ export const useStore = create<AppState>()(
         const pane = findPane(tab.root, tab.activeEntryId) // the focused pane
         if (!pane) return {}
         const src = state.sessions[tab.activeSessionId]
+        if (isPeerTab(tab, state.sessions)) return {} // nothing to start on that machine yet
         const from = newTerminalSource(state, tab, fallback) // in the focused folder, if any
         if (!from) return {}
         const { shell, cwd } = from
@@ -1269,9 +1282,7 @@ export const useStore = create<AppState>()(
               tabs: replaceTab(state.tabs, t.id, (tab) => withFocus(tab, s.id, tab.root)),
             }
         }
-        const tab = state.tabs.find((t) => t.id === state.activeTabId)
-        const pane = tab && findPane(tab.root, tab.activeEntryId)
-        if (!tab || !pane) return {}
+        const active = state.tabs.find((t) => t.id === state.activeTabId)
         const session: Session = {
           id: newId(),
           title: `${title} · ${peer.machine}`,
@@ -1281,11 +1292,18 @@ export const useStore = create<AppState>()(
           unread: false,
           peer: { ...peer },
         }
-        const root = addSurface(tab.root, pane.id, session.id)
-        return {
-          sessions: { ...state.sessions, [session.id]: session },
-          tabs: replaceTab(state.tabs, tab.id, (t) => withFocus(t, session.id, root)),
+        const sessions = { ...state.sessions, [session.id]: session }
+        // Into the focused tab only when it's that machine's; else a tab of its own (lib/origin).
+        const pane = active && findPane(active.root, active.activeEntryId)
+        if (active && pane && tabOrigin(active, state.sessions) === sessionOrigin(session)) {
+          const root = addSurface(active.root, pane.id, session.id)
+          return {
+            sessions,
+            tabs: replaceTab(state.tabs, active.id, (t) => withFocus(t, session.id, root)),
+          }
         }
+        const fresh = makeTab(newId(), "", makeLeaf(newId(), session.id), session.id)
+        return { sessions, tabs: [...state.tabs, fresh], activeTabId: fresh.id }
       })
       // Switched to the tab already showing it: what's now on screen counts as seen.
       const now = get().activeTabId
@@ -1571,7 +1589,9 @@ export const useStore = create<AppState>()(
     moveTerminal: (sessionId, drop) => {
       const state = get()
       const ids = { splitId: newId(), paneId: newId(), tabId: newId() }
-      const r = moveTerminalPure(state.tabs, sessionId, drop, ids)
+      const r = moveTerminalPure(state.tabs, sessionId, drop, ids, (id, tab) =>
+        fitsTab(id, tab, state.sessions),
+      )
       if (!r) return set({ dragging: null })
       get().keepEntry(sessionId) // a peek moved to another group: kept
       // closing(): a pending close confirm naming the emptied group / the moved terminal goes.

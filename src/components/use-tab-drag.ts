@@ -10,6 +10,14 @@ import { TAB_DRAG_TYPE } from "../lib/tab-order"
 import { insertIndex } from "../lib/drop-zone"
 import { focusActiveEntry } from "./refocus-terminal"
 import { SURFACE_DRAG_TYPE, canDrop, type GroupDrop } from "../lib/group-move"
+import { fitsTab } from "../lib/origin"
+import type { Session, Tab } from "../types"
+
+/** Only into a tab of its own machine (lib/origin). */
+const fitsIn =
+  (s: { sessions: Record<string, Session> }) =>
+  (id: string, tab: Tab): boolean =>
+    fitsTab(id, tab, s.sessions)
 
 const EDGE = 28 // px from the list's edge where dragging scrolls it (an overflowing tab bar)
 const STEP = 14 // px scrolled per dragover there
@@ -79,12 +87,13 @@ export function useTabDrag(axis: "x" | "y") {
     const index = insertIndex(rects, axis === "x" ? e.clientX : e.clientY)
     // Dropping right before / after the dragged session changes nothing: no line there.
     const from = els.findIndex((el) => el.dataset.tabDrag === dragId.current)
-    if (from >= 0 && (index === from || index === from + 1)) return { index, offset: -1 }
+    // (index -1: there's nothing to do; its global place may not be next to it)
+    if (from >= 0 && (index === from || index === from + 1)) return { index: -1, offset: -1 }
     const box = list.getBoundingClientRect()
     const base = axis === "x" ? box.left - list.scrollLeft : box.top - list.scrollTop
     const last = rects[rects.length - 1]
     const edge = index < rects.length ? rects[index]!.left : last ? last.left + last.width : base
-    return { index, offset: edge - base }
+    return { index: globalIndex(els, index), offset: edge - base }
   }
 
   // Dragging near an edge of an overflowing list scrolls it, so every slot is reachable.
@@ -96,6 +105,20 @@ export function useTabDrag(axis: "x" | "y") {
     const size = axis === "x" ? box.width : box.height
     const delta = pos < EDGE ? -STEP : pos > size - EDGE ? STEP : 0
     if (delta) list.scrollBy(axis === "x" ? { left: delta } : { top: delta })
+  }
+
+  // The list may show the sessions in another order than the tab bar (the sidebar lists this
+  // computer's first, then each machine's under Remote): a slot is placed by its neighbour's
+  // place among all tabs, which is what a reorder and a new group take.
+  const globalIndex = (els: HTMLElement[], index: number): number => {
+    const all = useStore.getState().tabs
+    const at = (el: HTMLElement | undefined) => all.findIndex((t) => t.id === el?.dataset.tabDrag)
+    if (index < els.length) {
+      const i = at(els[index])
+      return i < 0 ? all.length : i
+    }
+    const i = at(els[els.length - 1])
+    return i < 0 ? all.length : i + 1
   }
 
   const isTabDrag = (e: DragEvent) => e.dataTransfer.types.includes(TAB_DRAG_TYPE)
@@ -155,7 +178,7 @@ export function useTabDrag(axis: "x" | "y") {
     lastPos.current = pos
     const s = useStore.getState()
     const hit = locateSurface(e)
-    const ok = !!hit && canDrop(s.tabs, s.dragging!.sessionId, hit.drop)
+    const ok = !!hit && canDrop(s.tabs, s.dragging!.sessionId, hit.drop, fitsIn(s))
     const join = ok && hit.drop.kind === "join" ? hit.drop.tabId : null
     if (join !== joinId) setJoinId(join)
     armSpring(join)
@@ -224,7 +247,8 @@ export function useTabDrag(axis: "x" | "y") {
         setTarget(null)
         setJoinId(null)
         stopSpring()
-        if (hit && canDrop(s.tabs, sessionId, hit.drop)) s.moveTerminal(sessionId, hit.drop)
+        if (hit && canDrop(s.tabs, sessionId, hit.drop, fitsIn(s)))
+          s.moveTerminal(sessionId, hit.drop)
         else s.setDragging(null)
         return
       }
@@ -232,7 +256,7 @@ export function useTabDrag(axis: "x" | "y") {
       e.preventDefault()
       const id = e.dataTransfer.getData(TAB_DRAG_TYPE)
       const t = locate(e)
-      if (id && t) useStore.getState().moveTab(id, t.index)
+      if (id && t && t.index >= 0) useStore.getState().moveTab(id, t.index)
       reset()
     },
   }

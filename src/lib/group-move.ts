@@ -35,15 +35,19 @@ export interface Ids {
 export const tabOf = (tabs: Tab[], sessionId: string): Tab | undefined =>
   tabs.find((t) => !!findPane(t.root, sessionId))
 
-/** Would this drop change anything? (drives the drop hints) */
-export function canDrop(tabs: Tab[], sessionId: string, drop: GroupDrop): boolean {
+/** May this entry go into that tab? (lib/origin: a terminal only into a tab of its machine) */
+export type Fits = (sessionId: string, tab: Tab) => boolean
+
+/** Would this drop change anything, and is it allowed? (drives the drop hints) */
+export function canDrop(tabs: Tab[], sessionId: string, drop: GroupDrop, fits?: Fits): boolean {
   const src = tabOf(tabs, sessionId)
   if (!src) return false
   if (drop.kind === "new") {
     if (allEntryIds(src.root).length > 1) return true
     return moveTo(tabs, src.id, drop.insertAt) !== tabs // its own group: a reorder
   }
-  return drop.tabId !== src.id && tabs.some((t) => t.id === drop.tabId)
+  const dst = tabs.find((t) => t.id === drop.tabId)
+  return !!dst && dst !== src && (!fits || fits(sessionId, dst))
 }
 
 /** Apply a drop; null when nothing changes. The moved terminal's group becomes active and the
@@ -53,8 +57,9 @@ export function moveTerminal(
   sessionId: string,
   drop: GroupDrop,
   ids: Ids,
+  fits?: Fits,
 ): { tabs: Tab[]; activeTabId: string } | null {
-  if (!canDrop(tabs, sessionId, drop)) return null
+  if (!canDrop(tabs, sessionId, drop, fits)) return null
   const src = tabOf(tabs, sessionId)!
   const rest = removeNode(src.root, sessionId)
   // The source group without it: gone if it was its only terminal. If it had the focus, the

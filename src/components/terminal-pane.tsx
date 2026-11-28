@@ -15,6 +15,7 @@ import {
   FileText,
 } from "@phosphor-icons/react"
 import { TerminalManager } from "../terminal/terminal-manager"
+import { fitsTab } from "../lib/origin"
 import { ipc } from "../lib/ipc"
 import { activeTheme, useStore } from "../store"
 import { sessionColor } from "../lib/session-color"
@@ -294,7 +295,12 @@ export function TerminalPane({ pane, tabId }: { pane: PaneLeaf; tabId: string })
     if (!tab || !s.dragging) return false
     // An entry from another group must still exist (a shell may exit mid-drag).
     const id = s.dragging.sessionId
-    return canMove(tab.root, id, target) && (!!s.sessions[id] || !!s.objects[id])
+    // A terminal from another machine never joins this tab (lib/origin).
+    return (
+      canMove(tab.root, id, target) &&
+      (!!s.sessions[id] || !!s.objects[id]) &&
+      fitsTab(id, tab, s.sessions)
+    )
   }
   const clearDropState = () => {
     lastZone.current = null

@@ -25,12 +25,12 @@ const showHosts = (hosts: SshHost[]) => {
 }
 
 /** The Remote section's remembered choice: most tests look inside it, so they start it open. */
-const REMOTE_KEY = "minmux.sidebar.remoteCollapsed"
+const REMOTE_KEY = "minmux.sidebar.remoteOpen"
 
 beforeEach(() => {
   resetStore()
   vi.clearAllMocks()
-  localStorage.setItem(REMOTE_KEY, "0")
+  localStorage.setItem(REMOTE_KEY, "1")
 })
 
 describe("Sidebar", () => {
@@ -402,7 +402,7 @@ describe("Sidebar — folder lines: full path + right-click menu", () => {
 
 describe("Sidebar — Remote hosts", () => {
   beforeEach(() => {
-    localStorage.setItem(REMOTE_KEY, "0")
+    localStorage.setItem(REMOTE_KEY, "1")
   })
 
   it("lists saved hosts with their detail, without env headings for one env", () => {
@@ -415,11 +415,11 @@ describe("Sidebar — Remote hosts", () => {
     expect(screen.queryByText("This machine")).not.toBeInTheDocument()
   })
 
-  it("groups by environment when there's more than one", () => {
+  it("a host reached from a WSL distro says so under its name", () => {
     showHosts([testHost("web"), testHost("gpu", "wsl:Ubuntu")])
     render(<Sidebar />)
-    expect(screen.getByText("This machine")).toBeInTheDocument()
     expect(screen.getByText("WSL: Ubuntu")).toBeInTheDocument()
+    expect(screen.getAllByText("SSH")).toHaveLength(2) // each host's badge
   })
 
   it("clicking a host opens a new tab on it", () => {
@@ -430,17 +430,19 @@ describe("Sidebar — Remote hosts", () => {
     expect(st().sessions[st().tabs[0]!.activeSessionId]!.remote?.hostId).toBe("native:web")
   })
 
-  it("the hover split buttons split the active pane onto the host, not a new tab", () => {
+  it("the hover split buttons split a pane of that host; from a local tab, a tab of its own", () => {
     st().newTab(testShell)
     showHosts([testHost("web")])
     render(<Sidebar />)
     fireEvent.click(screen.getByTitle("Split right on web"))
-    expect(st().tabs).toHaveLength(1)
-    const tab = st().tabs[0]!
-    expect(tab.root.type === "split" && tab.root.direction).toBe("row")
+    expect(st().tabs).toHaveLength(2) // a local tab never takes an ssh pane
+    const tab = st().tabs[1]!
     expect(st().sessions[tab.activeSessionId]!.remote?.hostId).toBe("native:web")
     fireEvent.click(screen.getByTitle("Split down on web"))
-    expect(allSessionIds(st().tabs[0]!.root)).toHaveLength(3)
+    expect(st().tabs).toHaveLength(2)
+    expect(allSessionIds(st().tabs[1]!.root)).toHaveLength(2)
+    const root = st().tabs[1]!.root
+    expect(root.type === "split" && root.direction).toBe("column")
   })
 
   it("marks hosts with a live session as connected", () => {
@@ -642,12 +644,15 @@ describe("Sidebar — an ssh pane's row", () => {
 })
 
 describe("Sidebar — Remote header", () => {
-  it("starts collapsed when you've never chosen", () => {
+  it("starts open (it's the list's last section) and remembers being folded", () => {
     localStorage.removeItem(REMOTE_KEY)
     showHosts([testHost("web")])
     render(<Sidebar />)
-    expect(screen.getByText("Remote").closest("button")).toHaveAttribute("aria-expanded", "false")
+    expect(screen.getByText("Remote").closest("button")).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByTitle("Open a terminal on web")).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText("Fold Remote"))
     expect(screen.queryByTitle("Open a terminal on web")).not.toBeInTheDocument()
+    expect(localStorage.getItem(REMOTE_KEY)).toBe("0")
   })
 
   it("shows connections, and whether one is connecting, needs you or is down", () => {

@@ -871,17 +871,21 @@ describe("store — ssh remote sessions", () => {
     expect(st().sessions[id]!.cwd).toBeUndefined()
   })
 
-  it("opening a local folder beside an ssh pane uses a local shell", () => {
+  it("opening a local folder from an ssh pane uses a local shell, in a tab of its own", () => {
     st().setShells([shell])
     st().newTab(sshShell)
     const sshId = focused().id
+    const now = () =>
+      st().sessions[st().tabs.find((t) => t.id === st().activeTabId)!.activeSessionId]!
     st().openFolderInSplit("/Users/me/proj")
-    expect(focused().remote).toBeUndefined()
-    expect(focused().command).toBe(shell.command)
-    expect(focused().cwd).toBe("/Users/me/proj")
+    expect(now().remote).toBeUndefined()
+    expect(now().command).toBe(shell.command)
+    expect(now().cwd).toBe("/Users/me/proj")
+    expect(allSessionIds(firstTab().root)).toEqual([sshId]) // never beside the ssh pane
     st().splitPaneAt(sshId, "/Users/me/other")
-    expect(focused().remote).toBeUndefined()
-    expect(focused().cwd).toBe("/Users/me/other")
+    expect(now().remote).toBeUndefined()
+    expect(now().cwd).toBe("/Users/me/other")
+    expect(st().tabs).toHaveLength(3)
   })
 
   it("local panes still split into their own shell", () => {
@@ -958,25 +962,27 @@ describe("store — ssh hosts", () => {
     expect(s.cwd).toBeUndefined()
   })
 
-  it("splitWith splits a local pane onto the host (not the source's shell or cwd)", () => {
+  it("splitWith a host from a local pane opens it in a tab of its own (not the source's cwd)", () => {
     st().setShells([shell])
     st().newTab(shell)
     const local = st().tabs[0]!.activeSessionId
     st().setSessionCwd(local, "/repo")
     st().splitWith("row", hostShellOption(testHost("web")))
-    const tab = firstTab()
-    expect(allSessionIds(tab.root)).toHaveLength(2)
+    expect(allSessionIds(firstTab().root)).toHaveLength(1)
+    const tab = st().tabs[1]!
+    expect(st().activeTabId).toBe(tab.id)
     const s = st().sessions[tab.activeSessionId]!
     expect(s.remote?.hostId).toBe("native:web")
     expect(s.cwd).toBeUndefined()
     expect(st().sessions[local]!.remote).toBeUndefined()
   })
 
-  it("splitWith a local shell from an ssh pane stays local", () => {
+  it("splitWith a local shell from an ssh pane stays local, in a tab of its own", () => {
     st().setShells([shell])
     st().newTab(hostShellOption(testHost("web")))
     st().splitWith("column", shell)
-    expect(st().sessions[firstTab().activeSessionId]!.remote).toBeUndefined()
+    expect(st().tabs).toHaveLength(2)
+    expect(st().sessions[st().tabs[1]!.activeSessionId]!.remote).toBeUndefined()
   })
 
   it("splitWith with no tab opens one", () => {
@@ -1127,8 +1133,10 @@ describe("store — opening, pinning and hiding hosts", () => {
     const web = testHost("web")
     st().openHost(web, "tab")
     expect(st().sessions[firstTab().activeSessionId]!.remote?.hostId).toBe("native:web")
+    st().openHost(web, "row")
+    expect(allSessionIds(firstTab().root)).toHaveLength(2) // the same host: a split
     st().openHost(testHost("db"), "row")
-    expect(allSessionIds(firstTab().root)).toHaveLength(2)
+    expect(st().tabs).toHaveLength(2) // another host: a tab of its own
     expect(st().sshRecent).toEqual(["native:db", "native:web"])
   })
 
@@ -2047,5 +2055,49 @@ describe("store — view tabs (docs/design/FLEET_GRAPH.md)", () => {
     st().openView("fleet")
     st().setActivePane(a, st().tabs.find((t) => t.id === a)!.activeSessionId)
     expect(st().activeView).toBe("fleet")
+  })
+})
+
+describe("store — one machine per tab", () => {
+  beforeEach(() => resetStore())
+  const st = () => useStore.getState()
+  const activeTab = () => st().tabs.find((t) => t.id === st().activeTabId)!
+  const peer = { key: "mini:7420", pane: "x1", machine: "mini" }
+
+  it("an ssh host opened beside a local pane gets a tab of its own; beside its own, a split", () => {
+    st().newTab(shell)
+    st().openHost(testHost("prod"), "row")
+    expect(st().tabs).toHaveLength(2)
+    expect(allSessionIds(activeTab().root)).toHaveLength(1)
+    st().openHost(testHost("prod"), "row")
+    expect(st().tabs).toHaveLength(2)
+    expect(allSessionIds(activeTab().root)).toHaveLength(2) // same host: a split
+  })
+
+  it("another minmux's pane opens in a tab of its own, or beside one of that machine", () => {
+    st().newTab(shell)
+    st().openPeer(peer, "api")
+    expect(st().tabs).toHaveLength(2)
+    st().openPeer({ ...peer, pane: "x2" }, "web")
+    expect(st().tabs).toHaveLength(2) // that machine's tab is focused: it joins it
+    expect(allEntryIds(activeTab().root)).toHaveLength(2)
+  })
+
+  it("nothing new starts in another minmux's tab (no split, no new surface)", () => {
+    st().openPeer(peer, "api")
+    const before = st().tabs
+    st().splitActive("row")
+    st().newSurface()
+    expect(st().tabs).toBe(before)
+  })
+
+  it("a terminal can't be dropped into another machine's tab", () => {
+    st().newTab(shell)
+    const local = activeTab().activeSessionId
+    st().openPeer(peer, "api")
+    const peerTab = activeTab().id
+    st().moveTerminal(local, { kind: "join", tabId: peerTab })
+    expect(allEntryIds(activeTab().root)).toHaveLength(1)
+    expect(st().tabs).toHaveLength(2)
   })
 })

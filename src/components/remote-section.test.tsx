@@ -1,0 +1,182 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
+import { Sidebar } from "./sidebar"
+import { useStore } from "../store"
+import { useMachines } from "../lib/machines-store"
+import { ipc } from "../lib/ipc"
+import { hostShellOption } from "../lib/ssh-hosts-ui"
+import { allEntryIds } from "../lib/pane-tree"
+import { resetStore, testHost, testShell } from "../test/helpers"
+import type { MachineView } from "../lib/remote-machines"
+
+vi.mock("../terminal/terminal-manager", () => ({
+  TerminalManager: { attach: vi.fn(), fit: vi.fn(), focus: vi.fn(), dispose: vi.fn() },
+}))
+
+const st = () => useStore.getState()
+const body = () => document.querySelector(".remote-body") as HTMLElement
+const sessionsList = () => {
+  // The rows above Remote's header: this computer's sessions.
+  const out: string[] = []
+  for (const el of document.querySelectorAll(".sidebar-sessions > *")) {
+    if (el.classList.contains("remote-sentinel")) break
+    out.push(el.textContent ?? "")
+  }
+  return out.join("\n")
+}
+
+const mini = (over: Partial<MachineView> = {}): MachineView => ({
+  key: "mini:7420",
+  label: "mini",
+  state: "connected",
+  permission: "keys",
+  panes: {
+    tabs: [
+      { id: "t1", title: "api", sub: "main • ~/api" },
+      { id: "t2", title: "web" },
+    ],
+    panes: [
+      {
+        id: "p1",
+        tab: "t1",
+        title: "refactor auth",
+        kind: "agent",
+        agent: "claude",
+        color: "#f0913d",
+        status: "waiting",
+        detail: "Claude needs your permission",
+        started: true,
+      },
+      { id: "p2", tab: "t2", title: "landing", kind: "shell", status: "working", started: true },
+      { id: "p3", tab: "t2", title: "logs", kind: "shell", status: "idle", started: true },
+    ],
+    stale: false,
+  },
+  ...over,
+})
+
+describe("Remote, the sidebar's last section", () => {
+  beforeEach(() => {
+    resetStore()
+    useMachines.getState().set([])
+    localStorage.removeItem("minmux.sidebar.remoteOpen")
+    vi.mocked(ipc.machinesList).mockClear()
+  })
+
+  it("an ssh host's tabs show under the host, not under Sessions", () => {
+    st().setSshHosts([testHost("prod")])
+    st().newTab(testShell)
+    st().newTab(hostShellOption(testHost("prod")))
+    st().setSessionOscTitle(st().tabs[1]!.activeSessionId, "deploy-shell")
+    render(<Sidebar />)
+    expect(within(body()).getByTitle("Open a terminal on prod")).toBeInTheDocument()
+    expect(within(body()).getAllByText(/deploy-shell/).length).toBeGreaterThan(0)
+    expect(sessionsList()).not.toContain("deploy-shell")
+    expect(within(body()).getByText("SSH")).toBeInTheDocument()
+    expect(within(body()).getAllByText(/1 pane/).length).toBeGreaterThan(0) // host line + its tab
+  })
+
+  it("another minmux: the panes you follow, Show all for the rest, opened in a tab of their own", () => {
+    st().newTab(testShell)
+    st().openPeer({ key: "mini:7420", pane: "p1", machine: "mini" }, "refactor auth")
+    const followedTab = st().activeTabId
+    st().setActiveTab(st().tabs[0]!.id)
+    useMachines.getState().set([mini()])
+    render(<Sidebar />)
+    const b = within(body())
+    expect(b.getByText("TAILSCALE")).toBeInTheDocument()
+    expect(b.getByText("2 tabs · 3 panes")).toBeInTheDocument()
+    expect(b.getByText("api")).toBeInTheDocument()
+    expect(b.getByText("main • ~/api")).toBeInTheDocument()
+    expect(b.getByText("Claude needs your permission")).toBeInTheDocument()
+    expect(b.queryByText("landing")).toBeNull() // not followed: hidden until Show all
+    expect(sessionsList()).not.toContain("refactor auth")
+
+    fireEvent.click(b.getByText("refactor auth"))
+    expect(st().activeTabId).toBe(followedTab) // a followed pane: shows its tab
+
+    fireEvent.click(b.getByText("Show all 3 panes ›"))
+    expect(b.getByText("landing")).toBeInTheDocument()
+    fireEvent.click(b.getByText("logs"))
+    // Opened beside the focused pane of that machine's tab, never in the local one.
+    expect(st().tabs).toHaveLength(2)
+    expect(allEntryIds(st().tabs[0]!.root)).toHaveLength(1)
+    expect(allEntryIds(st().tabs[1]!.root)).toHaveLength(2)
+    expect(b.getAllByText("open")).toHaveLength(1) // landing is the only one not followed now
+    fireEvent.click(b.getByText("Only what I follow ‹"))
+    expect(b.queryByText("landing")).toBeNull()
+  })
+
+  it("looks for other minmux only while the section is open (and on screen)", () => {
+    render(<Sidebar />)
+    expect(ipc.machinesList).toHaveBeenLastCalledWith(true)
+    fireEvent.click(screen.getByLabelText("Fold Remote"))
+    expect(ipc.machinesList).toHaveBeenLastCalledWith(false)
+    expect(localStorage.getItem("minmux.sidebar.remoteOpen")).toBe("0")
+    // Folded and in place: the label opens it again (and brings it up).
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0)
+      return 0
+    })
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    fireEvent.click(screen.getByRole("button", { name: "Remote" }))
+    expect(ipc.machinesList).toHaveBeenLastCalledWith(true)
+    expect(scroll).toHaveBeenCalled()
+    raf.mockRestore()
+  })
+
+  it("a machine not approved asks for access; one that disconnected us reconnects", () => {
+    useMachines.getState().set([
+      { key: "linux:7420", label: "linux", state: "new" },
+      { key: "pi:7420", label: "pi", state: "held" },
+    ])
+    render(<Sidebar />)
+    fireEvent.click(screen.getByText("Ask for access"))
+    expect(ipc.machinesPair).toHaveBeenCalledWith("linux:7420")
+    fireEvent.click(screen.getByText("Connect"))
+    expect(ipc.machinesConnect).toHaveBeenCalledWith("pi:7420")
+    expect(screen.getByText("minmux runs there")).toBeInTheDocument()
+  })
+
+  it("a followed pane its machine doesn't list now still leads back to its tab", () => {
+    st().openPeer({ key: "gone:7420", pane: "x", machine: "gone" }, "old")
+    const tab = st().activeTabId
+    st().newTab(testShell)
+    render(<Sidebar />)
+    expect(within(body()).getByText("gone")).toBeInTheDocument()
+    fireEvent.click(within(body()).getByText("not reachable now"))
+    expect(st().activeTabId).toBe(tab)
+  })
+
+  it("lists the devices using this computer now, once each, and follows changes", async () => {
+    const view = (clients: { deviceId: string; name: string }[]) => ({
+      status: { state: "off" as const },
+      clients,
+      enabled: true,
+      port: 7420,
+      devices: [],
+      hasPin: false,
+      pinUnlockOff: false,
+      newerFile: false,
+    })
+    let changed = () => {}
+    vi.mocked(ipc.onRemoteChanged).mockImplementationOnce((cb) => {
+      changed = cb
+      return () => {}
+    })
+    vi.mocked(ipc.remoteView)
+      .mockResolvedValueOnce(
+        view([
+          { deviceId: "d1", name: "iphone" },
+          { deviceId: "d1", name: "iphone" },
+        ]),
+      )
+      .mockResolvedValueOnce(view([]))
+    render(<Sidebar />)
+    expect(await screen.findByText("Using this computer")).toBeInTheDocument()
+    expect(screen.getAllByText("iphone")).toHaveLength(1)
+    await act(async () => changed())
+    expect(screen.queryByText("Using this computer")).toBeNull()
+  })
+})

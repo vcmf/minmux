@@ -512,7 +512,7 @@ body {
 }
 .tree {
   /* basis 0: the scrolling list takes all the overflow, so a long one never squeezes the
-     sections below it (the Remote header would spill over the legend) */
+     legend below it */
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
@@ -653,32 +653,117 @@ body {
   white-space: nowrap;
 }
 /* ── Sidebar: saved ssh hosts ───────────────────────── */
-.remote {
-  flex: 0 1 auto;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  max-height: 40%;
-  border-top: 1px solid var(--border);
+/* Remote, the sidebar list's last section: its header sticks to the list's bottom edge while
+   the section is below the fold, and sits in place once scrolled to (remote-section.tsx). */
+.remote-sentinel {
+  height: 0;
 }
-.remote-header {
-  border-bottom: none;
-}
-.remote-toggle {
+.remote-head {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0;
+  margin-top: 6px;
+  padding: 7px 8px 7px 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+}
+.remote-head.stuck {
+  box-shadow: 0 -12px 18px -8px var(--shadow);
+}
+.remote-head .tree-caret {
   border: 0;
   background: none;
   color: var(--faint);
+  padding: 0;
   cursor: pointer;
 }
-.remote-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding-bottom: 6px;
+.remote-head-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.remote-count {
+  font-size: 10.5px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.remote-body {
+  min-height: 1px;
+  padding-bottom: 4px;
+}
+.machine-head .tree-caret {
+  border: 0;
+  background: none;
+  color: var(--faint);
+  padding: 0;
+  cursor: pointer;
+}
+.machine-head .tree-caret:disabled {
+  cursor: default;
+}
+/* How a machine is reached, as on its tab and pane chip. */
+.machine-badge {
+  flex: none;
+  padding: 0 5px;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+  color: var(--dim);
+  border: 1px solid var(--border2);
+  border-radius: 4px;
+}
+.machine-badge.tailscale {
+  color: var(--blue);
+  border-color: color-mix(in srgb, var(--blue) 40%, transparent);
+}
+.machine-tab {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 12px 2px;
+  font-size: 11px;
+  color: var(--dim);
+}
+.machine-tab-title {
+  flex: none;
+  color: var(--text);
+}
+.machine-tab .tree-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.machine-all {
+  margin-bottom: 4px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.machine-all:hover {
+  color: var(--text);
+  background: var(--elev);
+}
+.machine-pane.unfollowed {
+  opacity: 0.65;
 }
 .remote-group {
   padding: 6px 12px 2px;
@@ -718,19 +803,6 @@ body {
 .driven-chip {
   color: var(--amber);
   border-color: var(--amber);
-}
-.machines-toggle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 10.5px;
-  color: var(--faint);
-  text-align: left;
-  cursor: pointer;
 }
 .machine-row .machine-ask {
   margin-left: auto;
@@ -3461,6 +3533,9 @@ body.resizing-col {
 .tab-list,
 .sidebar-sessions {
   position: relative;
+  /* Remote's sticky header sits flush on the list's bottom edge (a padding there would show the
+     rows scrolling under it). */
+  padding-bottom: 0;
 }
 .tab-drop-line {
   position: absolute;
