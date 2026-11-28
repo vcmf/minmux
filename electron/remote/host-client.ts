@@ -53,7 +53,7 @@ export interface RemoteHostDeps {
   interrupt?: (
     deviceId: string,
     pane: string,
-  ) => Promise<{ ok: boolean; reason?: InterruptRefusal }>
+  ) => Promise<{ ok: boolean; ended?: boolean; reason?: InterruptRefusal }>
   workerGone?: () => void // the worker exited or was replaced: its taps are gone with it
   /** A device's message for a pane (main checks and types it). */
   send?: (

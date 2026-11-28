@@ -9,7 +9,14 @@ import type {
   RemoteSubAgent,
 } from "../lib/remote-protocol"
 import { formatTokens } from "../lib/tokens"
-import { applyChat, emptyChat, queuedFor, refusalText, type ChatState } from "./chat-state"
+import {
+  applyChat,
+  emptyChat,
+  joinQueued,
+  queuedFor,
+  refusalText,
+  type ChatState,
+} from "./chat-state"
 import type { Outbox } from "./outbox"
 import {
   agentElapsed,
@@ -83,7 +90,10 @@ export function PaneView({
   // this stop comes after it).
   const [stop, setStop] = useState<{ phase: "pressing" | "stopped"; afterSeq: number } | null>(null)
   const stopped = stop?.phase === "stopped"
-  const [stopNote, setStopNote] = useState("")
+  const stopRef = useRef(stop)
+  stopRef.current = stop
+  const [stopNote, setStopNote] = useState("") // why a stop or a queue was refused
+  const [notice, setNotice] = useState("") // "Esc sent", "Stopped": said, not an error
   const [moved, setMoved] = useState(0) // queued messages put back into the box by a stop
   const [images, setImages] = useState<{ path: string; name: string }[]>([])
   const [attachNote, setAttachNote] = useState("")
@@ -103,8 +113,13 @@ export function PaneView({
       subscribe((m) => {
         if (m.t === "chat" && m.pane === pane.id) setChat((s) => applyChat(s, m))
         if (m.t === "interrupted" && m.pane === pane.id) {
-          setStop((st) => (m.ok && st ? { ...st, phase: "stopped" } : null))
+          // Stopped once main ended the turn; it may not have known one (the agent's hooks tell),
+          // or you've written since (only a note then).
+          const ended = m.ok && m.ended !== false
+          const asked = !!stopRef.current
+          setStop((st) => (ended && st ? { ...st, phase: "stopped" } : null))
           setStopNote(m.ok ? "" : STOP_REFUSED[m.reason ?? "error"])
+          setNotice(!m.ok ? "" : !ended ? "Esc sent" : asked ? "" : "Stopped")
         }
       }),
     [subscribe, pane.id],
@@ -136,8 +151,7 @@ export function PaneView({
   const items = chat.items
   const running = liveAgents(pane, items)
   const matched = matchAgents(pane.agents, items)
-  const now = useNow(working || (pane.agents?.length ?? 0) > 0)
-  // Stopped from here, until the transcript's own "interrupted" line comes after that point.
+  const now = useNow(working || running.length > 0)
   // One divider per stop: ours until the transcript's own line for it comes.
   const localDivider =
     stopped && !items.some((i) => i.kind === "interrupted" && (i.seq ?? -1) > stop.afterSeq)
@@ -154,8 +168,14 @@ export function PaneView({
     const body = draft.trim()
     const text = [body, ...images.map((i) => quotePath(i.path))].filter(Boolean).join(" ")
     if (!text || !canSend) return
-    if (pane.working) outbox.queue(pane.id, text)
-    else outbox.enqueue(pane.id, text)
+    if (pane.working) {
+      if (!outbox.queue(pane.id, text, pane.paste)) {
+        setStopNote("Too long to queue with the others: send it after this turn.")
+        return // the text stays in the box
+      }
+    } else outbox.enqueue(pane.id, text)
+    setStopNote("")
+    setNotice("")
     setDraft("")
     setImages([])
     setMoved(0)
@@ -167,11 +187,12 @@ export function PaneView({
     // Queued messages come back into the box first: once the turn ends they'd go on their own.
     const back = outbox.takeQueued(pane.id)
     if (back.length) {
-      setDraft((d) => [...back, d.trim()].filter(Boolean).join("\n"))
+      setDraft((d) => joinQueued([...back, d.trim()].filter(Boolean), pane.paste))
       setMoved(back.length)
     }
     setSheet(null)
     setStopNote("")
+    setNotice("")
     if (send({ t: "interrupt", pane: pane.id }))
       setStop({ phase: "pressing", afterSeq: items[items.length - 1]?.seq ?? -1 })
     else setStopNote(STOP_REFUSED.error)
@@ -391,10 +412,11 @@ export function PaneView({
           agentName={agentName}
         />
       )}
-      {(stop?.phase === "pressing" || stopNote || moved > 0 || attachNote) && (
+      {(stop?.phase === "pressing" || stopNote || notice || moved > 0 || attachNote) && (
         <div className="compose-notes" role="status">
           {stop?.phase === "pressing" && <span>Pressing Esc…</span>}
           {stopNote && <span className="warn">{stopNote}</span>}
+          {notice && <span>{notice}</span>}
           {moved > 0 && (
             <span>
               {moved === 1 ? "1 queued message" : `${moved} queued messages`} moved back here

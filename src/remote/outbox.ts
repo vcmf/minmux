@@ -4,14 +4,24 @@
 // turn is over.
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { HostMessage, RemotePane } from "../lib/remote-protocol"
-import { acked, flushable, queuedFor, resendable, type Outgoing } from "./chat-state"
+import {
+  acked,
+  fitsQueue,
+  flushable,
+  pruned,
+  queuedFor,
+  resendable,
+  takesMessage,
+  type Outgoing,
+} from "./chat-state"
 
 const newId = () => Math.random().toString(36).slice(2, 12) + Date.now().toString(36)
 
 export interface Outbox {
   out: Outgoing[]
   enqueue: (pane: string, text: string) => void // send now
-  queue: (pane: string, text: string) => void // send when the agent's turn ends
+  /** Send when the agent's turn ends; false (nothing queued) when it won't fit with the rest. */
+  queue: (pane: string, text: string, paste?: boolean) => boolean
   discard: (id: string) => void
   /** Takes a pane's queued messages back out (their texts, oldest first). */
   takeQueued: (pane: string) => string[]
@@ -31,73 +41,91 @@ export function useOutbox(
   const panes = useRef<RemotePane[]>([])
   const onlineRef = useRef(online)
   onlineRef.current = online
+  // Panes whose send main refused as mid-turn: not flushed again until a newer list says free.
+  const held = useRef(new Set<string>())
+  /** Changes the list now (ref, so a flush in the same tick sees it) and on the next render. */
+  const update = useCallback((f: (x: Outgoing[]) => Outgoing[]) => {
+    ref.current = f(ref.current)
+    setOut(f)
+  }, [])
 
   const enqueue = useCallback(
     (pane: string, text: string) => {
       const o: Outgoing = { id: newId(), pane, text, at: Date.now(), state: "sending" }
-      setOut((x) => [...x.slice(-KEEP), o])
+      update((x) => [...pruned(x, KEEP), o])
       if (!send({ t: "send", pane, text, id: o.id }))
-        setOut((x) => acked(x, { t: "ack", id: o.id, ok: false, reason: "error" }))
+        update((x) => acked(x, { t: "ack", id: o.id, ok: false, reason: "error" }))
     },
-    [send],
+    [send, update],
   )
 
   // Queued messages whose pane takes one now: sent as one message, in order (a new id: main
   // remembers the refused one's).
   const flush = useCallback(() => {
     if (!onlineRef.current) return
-    const ready = flushable(ref.current, panes.current)
+    const ready = flushable(ref.current, panes.current, held.current)
     if (!ready.length) return
     const gone = new Set(ready.flatMap((r) => r.ids))
-    ref.current = ref.current.filter((o) => !gone.has(o.id))
-    setOut((x) => x.filter((o) => !gone.has(o.id)))
+    update((x) => x.filter((o) => !gone.has(o.id)))
     for (const r of ready) enqueue(r.pane, r.text)
-  }, [enqueue])
+  }, [enqueue, update])
 
   useEffect(
     () =>
       subscribe((m) => {
         if (m.t === "ack") {
-          setOut((o) => acked(o, m))
-          // Refused as mid-turn: queued now; the list may already say the turn is over.
-          if (!m.ok && m.reason === "working") setTimeout(flush, 0)
+          update((o) => acked(o, m))
+          if (m.ok || m.reason !== "working") return
+          // Refused as mid-turn: queued again, and its pane held until a newer list says free
+          // (the one we have is stale). One that won't fit with the rest fails, text kept.
+          const o = ref.current.find((x) => x.id === m.id)
+          if (!o) return
+          held.current.add(o.pane)
+          const p = panes.current.find((x) => x.id === o.pane)
+          const others = queuedFor(ref.current, o.pane).filter((x) => x.id !== o.id)
+          if (others.length && !fitsQueue(others, o.pane, o.text, p?.paste))
+            update((x) =>
+              x.map((y) => (y.id === o.id ? { ...y, state: "failed", reason: "queue-full" } : y)),
+            )
         } else if (m.t === "panes") {
           panes.current = m.panes.panes
+          for (const id of [...held.current])
+            if (takesMessage(m.panes.panes.find((p) => p.id === id))) held.current.delete(id)
           flush()
         }
       }),
-    [subscribe, flush],
+    [subscribe, flush, update],
   )
 
   // Each (re)connect: send again what got no answer (same id: typed once), fail what's too old.
   useEffect(() => {
     if (!online) return
     const { again, next } = resendable(ref.current, Date.now())
-    setOut(next)
+    update(() => next)
     for (const o of again) send({ t: "send", pane: o.pane, text: o.text, id: o.id })
     flush()
-  }, [online, epoch, send, flush])
+  }, [online, epoch, send, flush, update])
 
   const queue = useCallback(
-    (pane: string, text: string) => {
+    (pane: string, text: string, paste?: boolean) => {
+      if (!fitsQueue(ref.current, pane, text, paste)) return false
       const o: Outgoing = { id: newId(), pane, text, at: Date.now(), state: "queued" }
-      ref.current = [...ref.current.slice(-KEEP), o]
-      setOut((x) => [...x.slice(-KEEP), o])
+      update((x) => [...pruned(x, KEEP), o])
       flush() // the turn may have ended a moment ago
+      return true
     },
-    [flush],
+    [flush, update],
   )
-  const discard = useCallback((id: string) => {
-    // Now, not on the next render: a flush in the same tick must not send it.
-    ref.current = ref.current.filter((o) => o.id !== id)
-    setOut((x) => x.filter((o) => o.id !== id))
-  }, [])
-  const takeQueued = useCallback((pane: string) => {
-    const taken = queuedFor(ref.current, pane)
-    const ids = new Set(taken.map((o) => o.id))
-    ref.current = ref.current.filter((o) => !ids.has(o.id))
-    setOut((x) => x.filter((o) => !ids.has(o.id)))
-    return taken.map((o) => o.text)
-  }, [])
+  // Now, not on the next render: a flush in the same tick must not send it.
+  const discard = useCallback((id: string) => update((x) => x.filter((o) => o.id !== id)), [update])
+  const takeQueued = useCallback(
+    (pane: string) => {
+      const taken = queuedFor(ref.current, pane)
+      const ids = new Set(taken.map((o) => o.id))
+      update((x) => x.filter((o) => !ids.has(o.id)))
+      return taken.map((o) => o.text)
+    },
+    [update],
+  )
   return { out, enqueue, queue, discard, takeQueued }
 }

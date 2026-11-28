@@ -57,7 +57,7 @@ export type RpcResult =
   | { op: "snapshot"; result: TermSnapshot | null | "failed" } // null: no such pane
   | { op: "keys"; result: boolean }
   | { op: "answerable"; result: boolean }
-  | { op: "interrupt"; result: { ok: boolean; reason?: InterruptRefusal } }
+  | { op: "interrupt"; result: { ok: boolean; ended?: boolean; reason?: InterruptRefusal } }
   | { op: "answer"; result: { ok: boolean; reason?: AnswerRefusal } }
 
 /** Worker → main. */

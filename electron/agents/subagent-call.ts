@@ -8,8 +8,7 @@ export const CLAUDE_SUBAGENT_TOOLS = new Set(["Task", "Agent"])
 /** OpenCode's. */
 export const OPENCODE_SUBAGENT_TOOLS = new Set(["task"])
 
-/** The sub-agent a call starts, from its input; `type` when the call names none (Claude runs
- *  general-purpose then, and its hooks say so). */
+/** The sub-agent a call starts; `type` when it names none (Claude's default: general-purpose). */
 export function subagentCall(input: unknown, type = "agent"): ChatAgentCall {
   const o = (input ?? {}) as Record<string, unknown>
   const s = (v: unknown) => (typeof v === "string" ? v.trim() : "")

@@ -20,7 +20,7 @@ describe("pressInterrupt", () => {
     const d: InterruptDeps = {
       write: (_p, data) => (writes.push(data), write),
       typed: vi.fn(),
-      stopped: vi.fn(),
+      stopped: vi.fn(() => true),
       delay: async () => {},
     }
     return { d, writes }
@@ -28,7 +28,7 @@ describe("pressInterrupt", () => {
 
   it("one Esc for Claude, counted as the desktop's key; the turn is over at once", async () => {
     const { d, writes } = deps()
-    expect(await pressInterrupt(d, "p", "claude")).toBe(true)
+    expect(await pressInterrupt(d, "p", "claude")).toEqual({ ok: true, ended: true })
     expect(writes).toEqual(["\x1b"])
     expect(d.typed).toHaveBeenCalledWith("p", "\x1b")
     expect(d.stopped).toHaveBeenCalledWith("p")
@@ -39,7 +39,7 @@ describe("pressInterrupt", () => {
     await pressInterrupt(o.d, "p", "opencode")
     expect(o.writes).toEqual(["\x1b", "\x1b"])
     const dead = deps(false)
-    expect(await pressInterrupt(dead.d, "p", "claude")).toBe(false)
+    expect(await pressInterrupt(dead.d, "p", "claude")).toEqual({ ok: false, ended: false })
     expect(dead.d.typed).not.toHaveBeenCalled()
     expect(dead.d.stopped).not.toHaveBeenCalled()
   })

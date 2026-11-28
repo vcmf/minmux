@@ -3,7 +3,10 @@ import {
   acked,
   applyChat,
   emptyChat,
+  fitsQueue,
   flushable,
+  joinQueued,
+  pruned,
   queuedFor,
   refusalText,
   resendable,
@@ -110,5 +113,34 @@ describe("queued messages", () => {
     ])
     expect(flushable(out, [])).toEqual([]) // its pane isn't listed: kept
     expect(takesMessage(undefined)).toBe(false)
+    // A program without bracketed paste takes one line: joined with spaces.
+    expect(flushable(out, [p("p", { paste: false })])[0]!.text).toBe("one two")
+    // Held (main refused one as mid-turn): not until a newer list frees it.
+    expect(flushable(out, [p("p")], new Set(["p"]))).toEqual([])
+  })
+
+  it("a batch stays one message of at most SEND_MAX: a text that won't fit isn't queued", () => {
+    const big = "x".repeat(9 * 1024)
+    const out = [o("1", "p", "queued", big)]
+    expect(fitsQueue(out, "p", "y".repeat(6 * 1024))).toBe(true)
+    expect(fitsQueue(out, "p", big)).toBe(false)
+    expect(fitsQueue(out, "q", big)).toBe(true) // another pane's batch
+    // Should two ever be queued over the cap, the tail waits: nothing is lost.
+    const over = [o("1", "p", "queued", big), o("2", "p", "queued", big)]
+    expect(flushable(over, [p("p")])).toEqual([{ pane: "p", text: big, ids: ["1"] }])
+    expect(joinQueued(["a", "b"])).toBe("a\nb")
+    expect(joinQueued(["a", "b"], false)).toBe("a b")
+  })
+
+  it("pruning keeps every queued and sending message, and the newest answered ones", () => {
+    const out = [
+      o("s1", "p", "sent"),
+      o("q", "p", "queued"),
+      o("f1", "p", "failed"),
+      o("w", "p", "sending"),
+      o("s2", "p", "sent"),
+    ]
+    expect(pruned(out, 1).map((x) => x.id)).toEqual(["q", "w", "s2"])
+    expect(pruned(out, 0).map((x) => x.id)).toEqual(["q", "w"])
   })
 })

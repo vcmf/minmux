@@ -184,7 +184,7 @@ describe("remote host server", () => {
       },
       interrupt: async (_d, pane) => {
         interrupts.push(pane)
-        return pane === "idle" ? { ok: false, reason: "not-working" } : { ok: true }
+        return pane === "idle" ? { ok: false, reason: "not-working" } : { ok: true, ended: true }
       },
     })
     host.apply({ port, staticDir: dir, uploadDir: path.join(dir, "uploads", "run") })
@@ -925,7 +925,7 @@ describe("remote host server", () => {
       s.ws.send(JSON.stringify({ t: "interrupt", pane }))
     await until(() => s.got.filter((m) => m.t === "interrupted").length === 3)
     expect(s.got.filter((m) => m.t === "interrupted")).toEqual([
-      { t: "interrupted", pane: "busy1", ok: true },
+      { t: "interrupted", pane: "busy1", ok: true, ended: true },
       { t: "interrupted", pane: "idle", ok: false, reason: "not-working" },
       { t: "interrupted", pane: "nope", ok: false, reason: "no-pane" },
     ])

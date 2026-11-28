@@ -14,10 +14,28 @@ export function formatElapsed(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`
 }
 
-const lastUser = (items: ChatItem[]): number => {
-  for (let i = items.length - 1; i >= 0; i--) if (items[i]!.kind === "user") return i
-  return -1
+interface Index {
+  pos: Map<string, number> // item id → its place
+  lastUser: number // the last message you sent (-1: none)
+  stops: number[] // where the "interrupted" lines are, in order
 }
+const indexes = new WeakMap<ChatItem[], Index>()
+
+/** One pass over a conversation, kept per items array (every lookup below is then O(1)). */
+function indexOf(items: ChatItem[]): Index {
+  let ix = indexes.get(items)
+  if (ix) return ix
+  ix = { pos: new Map(), lastUser: -1, stops: [] }
+  items.forEach((it, i) => {
+    ix!.pos.set(it.id, i)
+    if (it.kind === "user") ix!.lastUser = i
+    if (it.kind === "interrupted") ix!.stops.push(i)
+  })
+  indexes.set(items, ix)
+  return ix
+}
+
+const lastUser = (items: ChatItem[]): number => indexOf(items).lastUser
 
 /** When this turn began: the last message you sent (when its transcript says). */
 export function turnStart(items: ChatItem[]): number | undefined {
@@ -39,14 +57,15 @@ export function leadTool(items: ChatItem[]): { name: string; summary: string } |
 export type CallState = "running" | "done" | "stopped" | "background"
 
 /** The interrupt after an item, if any (the transcript's "interrupted" line). */
-const interruptAfter = (item: ChatItem, items: ChatItem[]) => {
-  const at = items.findIndex((x) => x.id === item.id)
-  return items.slice(at + 1).find((x) => x.kind === "interrupted")
+const interruptAfter = (item: ChatItem, items: ChatItem[]): ChatItem | undefined => {
+  const ix = indexOf(items)
+  const at = ix.pos.get(item.id)
+  if (at === undefined) return undefined
+  const i = ix.stops.find((x) => x > at)
+  return i === undefined ? undefined : items[i]
 }
 
-/** One sub-agent's state, from its call in the transcript and its node in the desktop's agent
- *  graph together: the chat row and the list entry both use it, so they always agree. The
- *  transcript says when it was stopped; the graph, while it's listed, whether it still runs. */
+/** One sub-agent's state from its transcript call and graph node, shared by its row and list entry. */
 export function agentState(
   call: Tool | undefined,
   sub: RemoteSubAgent | undefined,
@@ -59,19 +78,19 @@ export function agentState(
     return "stopped"
   if (sub) {
     if (sub.status === "done") return "done"
-    return call?.result !== undefined ? "background" : "running"
+    if (call?.result === undefined) return "running"
+    return call.agent?.background ? "background" : "done"
   }
   if (!call) return "done"
   // Only a call of this turn may still run in the background: an earlier turn's is over.
-  const thisTurn = items.findIndex((x) => x.id === call.id) > lastUser(items)
+  const thisTurn = (indexOf(items).pos.get(call.id) ?? -1) > lastUser(items)
   if (call.result !== undefined)
     return call.agent?.background && working && thisTurn ? "background" : "done"
   if (!thisTurn) return "done"
   return working ? "running" : "stopped"
 }
 
-/** How long a sub-agent ran (or has run so far): its transcript times, else (running) since
- *  the desktop first saw it; a finished one without an end time shows none. */
+/** How long a sub-agent ran (so far): transcript times, else since first seen; none without an end. */
 export function agentElapsed(
   call: Tool | undefined,
   sub: RemoteSubAgent | undefined,
@@ -87,8 +106,7 @@ export function agentElapsed(
   return end === undefined || call?.at === undefined ? undefined : Math.max(0, end - call.at)
 }
 
-/** Each top-level sub-agent paired with its call in this turn's transcript (by type, in
- *  order); nested ones (started by another sub-agent) have no call in the lead's transcript. */
+/** Each top-level sub-agent paired with its call in this turn's transcript, by type in order. */
 export function matchAgents(
   agents: RemoteSubAgent[] | undefined,
   items: ChatItem[],

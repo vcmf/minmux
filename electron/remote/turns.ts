@@ -102,15 +102,14 @@ export class TurnTracker {
     t.startedAt = this.now()
   }
 
-  /** A device's interrupt keys went in: the turn is over, its sub-agents with it (Esc stops
-   *  them; which ones run in the background the hooks don't say). An agent that didn't stop
-   *  says so with its next hook. A pane it knows nothing about stays unknown (working). */
-  interrupted(pane: string): void {
+  /** Interrupt keys went in: ends the turn and its sub-agents; false for a pane it doesn't know. */
+  interrupted(pane: string): boolean {
     const t = this.panes.get(pane)
-    if (!t) return
+    if (!t) return false // unknown stays unknown (working); its next hook says more
     t.stopped = true
-    t.subs.clear()
+    t.subs.clear() // Esc stops them (which run in the background, the hooks don't say)
     t.startedAt = undefined
+    return true
   }
 
   drop(pane: string): void {

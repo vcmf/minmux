@@ -178,6 +178,42 @@ describe("PaneView", () => {
     expect(sent.filter((m) => m.t === "send")).toEqual([])
   })
 
+  it("a refused-as-working send waits for a newer list saying free: no resend loop", async () => {
+    const listeners = new Set<(m: HostMessage) => void>()
+    const free = pane({ status: "idle" })
+    const { sent } = setup({
+      pane: free,
+      subscribe: (fn) => (listeners.add(fn), () => void listeners.delete(fn)),
+    })
+    const emit = (m: HostMessage) => act(() => listeners.forEach((f) => f(m)))
+    emit({ t: "panes", panes: { tabs: [], panes: [free], stale: false } }) // the stale list
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "next" } })
+    fireEvent.click(screen.getByLabelText("Send"))
+    const first = sent.filter((m) => m.t === "send")
+    expect(first).toHaveLength(1)
+    emit({ t: "ack", id: first[0]!.id as string, ok: false, reason: "working" })
+    await act(async () => new Promise((r) => setTimeout(r, 5)))
+    expect(sent.filter((m) => m.t === "send")).toHaveLength(1) // held, not resent
+    emit({ t: "panes", panes: { tabs: [], panes: [pane({ working: true })], stale: false } })
+    expect(sent.filter((m) => m.t === "send")).toHaveLength(1)
+    emit({ t: "panes", panes: { tabs: [], panes: [free], stale: false } }) // newer: free
+    const all = sent.filter((m) => m.t === "send")
+    expect(all).toHaveLength(2)
+    expect(all[1]).toMatchObject({ text: "next" })
+  })
+
+  it("a message too long to queue with the others stays in the box, with a note", () => {
+    setup({ pane: pane({ working: true, status: "working" }) })
+    const box = screen.getByLabelText("Message") as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: "a".repeat(9000) } })
+    fireEvent.click(screen.getByLabelText("Queue message"))
+    fireEvent.change(box, { target: { value: "b".repeat(9000) } })
+    fireEvent.click(screen.getByLabelText("Queue message"))
+    expect(screen.getByText(/Too long to queue with the others/)).toBeInTheDocument()
+    expect(box.value).toBe("b".repeat(9000))
+    expect(screen.getAllByRole("listitem")).toHaveLength(1)
+  })
+
   it("a send refused as mid-turn is queued, not failed", () => {
     const { sent, push } = setup()
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "next" } })
@@ -303,6 +339,27 @@ describe("PaneView", () => {
     rerender({ pane: pane({ working: true, status: "working" }) }) // its next hook: working again
     expect(screen.queryByText("Claude · waiting for you")).toBeNull()
     expect(screen.getAllByText("Interrupted")).toHaveLength(1)
+  })
+
+  it("stop: main didn't know a turn: only 'Esc sent'; after you've written: 'Stopped'", () => {
+    const { push } = setup({ pane: pane({ working: true, status: "working" }) })
+    const press = () => {
+      fireEvent.click(screen.getByLabelText("More actions"))
+      fireEvent.click(screen.getByText("Stop Claude"))
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Claude" }),
+      )
+    }
+    press()
+    push({ t: "interrupted", pane: "p", ok: true, ended: false })
+    expect(screen.getByText("Esc sent")).toBeInTheDocument()
+    expect(screen.queryByText("Claude · waiting for you")).toBeNull()
+    expect(screen.queryByText("Interrupted")).toBeNull()
+    press()
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "then this" } })
+    fireEvent.click(screen.getByLabelText("Queue message")) // written before the answer
+    push({ t: "interrupted", pane: "p", ok: true, ended: true })
+    expect(screen.getByText("Stopped")).toBeInTheDocument()
   })
 
   it("stop refused: says why; view-only devices get no actions", () => {

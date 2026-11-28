@@ -25,24 +25,23 @@ export function interruptRefusal(p: {
 export interface InterruptDeps {
   write: (pane: string, data: string) => boolean // false: no live PTY
   typed: (pane: string, data: string) => void // counts as the desktop's keys (closes dialogs)
-  stopped: (pane: string) => void // the keys went: the turn is over
+  stopped: (pane: string) => boolean // the keys went: end the turn (false: none known to end)
   delay?: (ms: number) => Promise<void>
 }
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
-/** Presses the agent's interrupt keys; true once they're all written (the turn is then over). */
+/** Presses the agent's interrupt keys; ok once all are written, ended if a turn was ended then. */
 export async function pressInterrupt(
   d: InterruptDeps,
   pane: string,
   agent: AgentKind | undefined,
-): Promise<boolean> {
+): Promise<{ ok: boolean; ended: boolean }> {
   const keys = interruptKeys(agent)
   for (let i = 0; i < keys.length; i++) {
     if (i > 0) await (d.delay ?? wait)(KEY_GAP_MS)
-    if (!d.write(pane, keys[i]!)) return false
+    if (!d.write(pane, keys[i]!)) return { ok: false, ended: false }
     d.typed(pane, keys[i]!)
   }
-  d.stopped(pane)
-  return true
+  return { ok: true, ended: d.stopped(pane) }
 }

@@ -78,7 +78,13 @@ describe("turn state", () => {
     expect(agentState(c, sub("done"), [c], true)).toBe("done")
     expect(agentState(c, sub("working"), [c], true)).toBe("running")
     // A background call returned at once; the graph says it still runs.
-    expect(agentState(call({ result: "launched" }), sub("working"), [], true)).toBe("background")
+    const bg = call({
+      result: "launched",
+      agent: { type: "Explore", description: "", background: true },
+    })
+    expect(agentState(bg, sub("working"), [], true)).toBe("background")
+    // Not a background call: its result means it's done, whatever the graph has yet.
+    expect(agentState(call({ result: "ok" }), sub("working"), [], true)).toBe("done")
     // The transcript's interrupt wins over a graph that never heard the sub-agent stop.
     expect(agentState(c, sub("working"), [c, { id: "i", kind: "interrupted" }], true)).toBe(
       "stopped",

@@ -66,8 +66,7 @@ export class FirstSeen {
 
 const SUB_AGENTS_MAX = 12
 
-/** A lead's sub-agents as the phone lists them: the running ones first (never cut off by a
- *  long turn's finished ones), each in tree order. */
+/** A lead's sub-agents as the phone lists them: running ones first, then finished, capped. */
 export function remoteSubAgents(
   graph: AgentGraph,
   lead: AgentNode,

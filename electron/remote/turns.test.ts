@@ -26,10 +26,10 @@ describe("turn tracker", () => {
 
   it("an interrupt ends the turn and its sub-agents; the next hook corrects it", () => {
     const t = new TurnTracker()
-    t.interrupted(P) // unknown pane: stays unknown
+    expect(t.interrupted(P)).toBe(false) // unknown pane: stays unknown
     expect(t.turn(P)).toBe("working")
     run(t, { event: "UserPromptSubmit" }, { event: "SubagentStart", agentId: "a" })
-    t.interrupted(P)
+    expect(t.interrupted(P)).toBe(true)
     expect(t.turn(P)).toBe("between")
     // It didn't stop after all: its next event puts the turn back on.
     expect(run(t, { event: "PreToolUse" })).toBe("working")

@@ -225,22 +225,23 @@ export function setupRemoteControl(deps: RemoteControlDeps) {
       })
       if (no) return { ok: false, reason: no }
       const agent = x?.agent ?? deps.leadOf?.(pane)?.agent
-      const ok = await pressInterrupt(
+      const r = await pressInterrupt(
         {
           write: (p, data) => deps.writePty?.(p, data) ?? false,
           typed: (p, data) => localKeys(p, data),
           stopped: (p) => {
-            turns.interrupted(p)
+            const ended = turns.interrupted(p)
             askingChanged()
+            return ended
           },
         },
         pane,
         agent,
       )
-      if (!ok) return { ok: false, reason: "error" }
+      if (!r.ok) return { ok: false, reason: "error" }
       const name = t.list().find((d) => d.id === deviceId)?.name ?? "a device"
       send("remote:typed", pane, name)
-      return { ok: true }
+      return { ok: true, ended: r.ended }
     },
     send: async (deviceId, pane, text, id) => {
       // An image attached for an agent inside WSL: the path it can open there.

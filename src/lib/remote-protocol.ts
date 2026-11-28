@@ -108,7 +108,8 @@ export type HostMessage =
   // The pane's dialog as its screen shows it (null: none there); answerable: buttons may type.
   | { t: "dialog"; pane: string; waitId?: string; dialog: Dialog | null; answerable: boolean }
   | { t: "answered"; pane: string; waitId: string; ok: boolean; reason?: AnswerRefusal }
-  | { t: "interrupted"; pane: string; ok: boolean; reason?: InterruptRefusal }
+  // ended: main took the turn as over (false: it didn't know one was on; the agent's hooks tell)
+  | { t: "interrupted"; pane: string; ok: boolean; ended?: boolean; reason?: InterruptRefusal }
   | { t: "locked"; reason: LockReason }
   | { t: "error"; code: string; message: string }
   | { t: "bye"; reason: ByeReason }

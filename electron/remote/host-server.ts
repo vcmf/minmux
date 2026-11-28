@@ -561,7 +561,8 @@ export function createHostServer(d: HostServerDeps) {
       if (!panes.panes.some((p) => p.id === m.pane)) return done(false, "no-pane")
       // Main checks the device, the pane and its agent again, and presses the key.
       const r = await rpc({ op: "interrupt", deviceId: c.deviceId, pane: m.pane })
-      return done(r.ok, r.reason)
+      if (r.ok) return sendTo(c, { t: "interrupted", pane: m.pane, ok: true, ended: !!r.ended })
+      return done(false, r.reason)
     }
     if (m.t === "keys") {
       if (c.permission !== "keys") return
