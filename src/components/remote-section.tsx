@@ -29,7 +29,7 @@ import { connectedHostIds, envTitle, hostColor, hostColorCss } from "../lib/ssh-
 import { hostMenuItems, sidebarHosts, visibleHosts, type HostActionId } from "../lib/ssh-host-list"
 import { runHostAction } from "../lib/ssh-host-actions"
 import { integrationOn } from "../lib/ssh-integration"
-import { allEntryIds, allPanes, findPane } from "../lib/pane-tree"
+import { allEntryIds, allPanes, allSessionIds, findPane } from "../lib/pane-tree"
 import { SURFACE_DRAG_TYPE } from "../lib/group-move"
 import { tabOrigin } from "../lib/origin"
 import { agentIcon } from "./agent-icon"
@@ -172,10 +172,17 @@ export function RemoteSection({
   }, [shownHosts, sessions, hosts])
   const followed = useMemo(() => {
     const m = new Map<string, Map<string, string>>() // machine key → its pane → our session
-    for (const s of Object.values(sessions))
-      if (s.peer) m.set(s.peer.key, (m.get(s.peer.key) ?? new Map()).set(s.peer.pane, s.id))
+    // From that machine's own tabs: a tab saved before one machine per tab, listed elsewhere,
+    // already shows its remote panes there.
+    for (const t of tabs) {
+      if (!tabOrigin(t, sessions).startsWith("peer:")) continue
+      for (const id of allSessionIds(t.root)) {
+        const p = sessions[id]?.peer
+        if (p) m.set(p.key, (m.get(p.key) ?? new Map()).set(p.pane, id))
+      }
+    }
     return m
-  }, [sessions])
+  }, [tabs, sessions])
   const peerMachines = useMemo(() => {
     const out: { key: string; label: string; m?: MachineView }[] = machines.map((m) => ({
       key: m.key,
@@ -203,8 +210,19 @@ export function RemoteSection({
         .length ?? 0),
     0,
   )
+  // Terminals waiting on you in other machines' tabs: counted so a folded section still says so.
+  const waitingHere = useStore((s) =>
+    s.tabs.reduce(
+      (n, t) =>
+        tabOrigin(t, s.sessions) === "local"
+          ? n
+          : n + allSessionIds(t.root).filter((id) => s.sessions[id]?.status === "attention").length,
+      0,
+    ),
+  )
   const count = sshMachines.length + peerMachines.length
-  const status = summaryText({ live, connecting, needsYou: needsYou + waitingPeers, down })
+  const waiting = needsYou + waitingPeers + waitingHere
+  const status = summaryText({ live, connecting, needsYou: waiting, down })
 
   const toggle = () => {
     setOpen(!open)
@@ -217,7 +235,13 @@ export function RemoteSection({
         setOpen(true)
         writeOpen(true)
       }
-      requestAnimationFrame(() => header.current?.scrollIntoView({ block: "start" }))
+      // The header's own box is where it floats: scroll the list to where it sits in the flow.
+      requestAnimationFrame(() => {
+        const list = view.sentinel.current?.parentElement
+        const at = view.sentinel.current?.offsetTop
+        const h = header.current?.offsetHeight ?? 0
+        if (list && at !== undefined) list.scrollTo({ top: Math.max(0, at - h - 6) })
+      })
     } else toggle()
   }
   const browse = () => useStore.getState().setHostPickerOpen(true)
@@ -249,7 +273,7 @@ export function RemoteSection({
                 </>
               )}
               {connecting > 0 && <span className="dot faint pulse" />}
-              {needsYou + waitingPeers > 0 && <span className="dot amber" />}
+              {waiting > 0 && <span className="dot amber" />}
               {down > 0 && <span className="dot red" />}
             </span>
           )}

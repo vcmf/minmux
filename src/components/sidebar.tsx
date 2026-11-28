@@ -22,7 +22,7 @@ import { activeTheme, canOpenTerminalIn, useStore } from "../store"
 import { useRemoteTyped } from "../lib/remote-typed"
 import { RemoteSection } from "./remote-section"
 import { RowClose } from "./row-close"
-import { LOCAL, tabOrigin } from "../lib/origin"
+import { LOCAL, sessionOrigin, tabOrigin } from "../lib/origin"
 import { sessionColor } from "../lib/session-color"
 import { agentPanes, paneAgents, type AgentKind } from "../lib/agent-graph"
 import { agentWorkDirs, agentWorkFlat, gitKey, inLabel, inLine, samePath } from "../lib/agent-dirs"
@@ -61,7 +61,13 @@ import {
 
 /** Left sidebar: a tree of real sessions (tabs) → panes, with live status dots. */
 export function Sidebar() {
-  const tabDrag = useTabDrag("y", { sameOrigin: true }) // reorder sessions: same order as the top bar
+  const tabDrag = useTabDrag("y", {
+    // Sessions lists this computer's tabs: only its terminals (and views) land in it.
+    accepts: (id) => {
+      const x = useStore.getState().sessions[id]
+      return !x || sessionOrigin(x) === LOCAL
+    },
+  }) // reorder sessions: same order as the top bar
   const tabs = useStore((s) => s.tabs)
   const activeTabId = useStore((s) => (s.activeView ? null : s.activeTabId)) // none behind a view
   const sessions = useStore((s) => s.sessions)
@@ -268,13 +274,14 @@ export function Sidebar() {
     return (
       <div
         key={tab.id}
-        {...tabDrag.spanProps(tab.id)}
+        // Only Sessions' own tabs reorder here (a machine's under Remote: in the tab bar).
+        {...(depth ? {} : tabDrag.spanProps(tab.id))}
         className={`tree-group${tabDrag.dragging === tab.id ? " dragging" : ""}${
           tabDrag.joinId === tab.id ? " drop-join" : ""
         }`}
       >
         <div
-          {...tabDrag.handleProps(tab.id, !editing)}
+          {...tabDrag.handleProps(tab.id, !editing && !depth)}
           className={`tree-row${active ? " active" : ""}`}
           style={{ paddingLeft: 12 + depth }}
           // A left click selects; a right-click only opens this row's menu.

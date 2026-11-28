@@ -10,7 +10,7 @@ import { TAB_DRAG_TYPE, moveTo } from "../lib/tab-order"
 import { insertIndex } from "../lib/drop-zone"
 import { focusActiveEntry } from "./refocus-terminal"
 import { SURFACE_DRAG_TYPE, canDrop, type GroupDrop } from "../lib/group-move"
-import { fitsTab, sessionOrigin, tabOrigin } from "../lib/origin"
+import { fitsTab } from "../lib/origin"
 import type { Session, Tab } from "../types"
 
 /** Only into a tab of its own machine (lib/origin). */
@@ -25,7 +25,11 @@ export const SPRING_MS = 600 // a terminal held over a group this long opens it
 const JOIN_EDGE = 10 // px at each end of a group that mean "a new group here", not "join"
 
 /** Drag state + handlers for one list of sessions along `axis`. */
-export function useTabDrag(axis: "x" | "y", opts: { sameOrigin?: boolean } = {}) {
+export function useTabDrag(
+  axis: "x" | "y",
+  // Which dragged terminals this list takes (the sidebar's Sessions: this computer's only).
+  opts: { accepts?: (sessionId: string) => boolean } = {},
+) {
   const listRef = useRef<HTMLDivElement>(null)
   const [dragging, setDragging] = useState<string | null>(null)
   // Where the drop would land: index + the indicator's offset inside the list (px).
@@ -85,11 +89,7 @@ export function useTabDrag(axis: "x" | "y", opts: { sameOrigin?: boolean } = {})
       return axis === "x" ? { left: r.left, width: r.width } : { left: r.top, width: r.height }
     })
     const index = insertIndex(rects, axis === "x" ? e.clientX : e.clientY)
-    // A list grouped by machine (the sidebar): a session (or a terminal becoming one) only lands
-    // among its machine's, placed next to the neighbour of that machine.
-    const grouped = opts.sameOrigin ? originSlot(els, index) : undefined
-    if (grouped === null) return { index: -1, offset: -1 }
-    const global = grouped ?? globalIndex(els, index)
+    const global = globalIndex(els, index)
     // Dropping where it already is changes nothing: no line there (index -1: nothing to do).
     const all = useStore.getState().tabs
     if (dragId.current && moveTo(all, dragId.current, global) === all)
@@ -112,11 +112,9 @@ export function useTabDrag(axis: "x" | "y", opts: { sameOrigin?: boolean } = {})
     if (delta) list.scrollBy(axis === "x" ? { left: delta } : { top: delta })
   }
 
-  // The list may show the sessions in another order than the tab bar (the sidebar lists this
-  // computer's first, then each machine's under Remote): a slot is placed by its neighbour's
-  // place among all tabs, which is what a reorder and a new group take.
-  // A slot means "right after the one above it" (or before the first): in the sidebar the next
-  // row may be another section's tab, far away in the tab bar.
+  // The list may show only some of the tabs (the sidebar's Sessions: this computer's; other
+  // machines' sit between them in the tab bar): a slot means "right after the row above it" (or
+  // before the first) in the tab bar's order, which a reorder and a new group take.
   const globalIndex = (els: HTMLElement[], index: number): number => {
     const all = useStore.getState().tabs
     const at = (el: HTMLElement | undefined) => all.findIndex((t) => t.id === el?.dataset.tabDrag)
@@ -125,32 +123,15 @@ export function useTabDrag(axis: "x" | "y", opts: { sameOrigin?: boolean } = {})
     return i < 0 ? all.length : i + 1
   }
 
-  /** In a list grouped by machine: the tab-bar place for this slot, next to its neighbour of
-   *  the dragged thing's machine (above: after it; else below: before it); null when neither
-   *  is; undefined when nothing is being dragged that has a machine. */
-  const originSlot = (els: HTMLElement[], index: number): number | null | undefined => {
-    const s = useStore.getState()
-    const byId = (id?: string) => s.tabs.find((t) => t.id === id)
-    const draggedTab = byId(dragId.current ?? undefined)
-    const session = s.dragging ? s.sessions[s.dragging.sessionId] : undefined
-    const mine = draggedTab
-      ? tabOrigin(draggedTab, s.sessions)
-      : session
-        ? sessionOrigin(session)
-        : undefined
-    if (mine === undefined) return undefined
-    const at = (t: Tab) => s.tabs.indexOf(t)
-    const above = byId(els[index - 1]?.dataset.tabDrag)
-    const below = byId(els[index]?.dataset.tabDrag)
-    if (above && tabOrigin(above, s.sessions) === mine) return at(above) + 1
-    if (below && tabOrigin(below, s.sessions) === mine) return at(below)
-    if (!above && !below) return undefined
-    return null
-  }
-
   const isTabDrag = (e: DragEvent) => e.dataTransfer.types.includes(TAB_DRAG_TYPE)
-  const isSurfaceDrag = (e: DragEvent) =>
-    e.dataTransfer.types.includes(SURFACE_DRAG_TYPE) && !!useStore.getState().dragging
+  const isSurfaceDrag = (e: DragEvent) => {
+    const d = useStore.getState().dragging
+    return (
+      e.dataTransfer.types.includes(SURFACE_DRAG_TYPE) &&
+      !!d &&
+      (!opts.accepts || opts.accepts(d.sessionId))
+    )
+  }
 
   /** Where a dragged terminal would land: a group's middle (join) or a gap (a new group). */
   const locateSurface = (e: DragEvent): { drop: GroupDrop; offset: number } | null => {
@@ -168,7 +149,7 @@ export function useTabDrag(axis: "x" | "y", opts: { sameOrigin?: boolean } = {})
       break // an edge: the gap next to it
     }
     const t = locate(e) // the gap under the pointer (same geometry as a reorder)
-    return t ? { drop: { kind: "new", insertAt: t.index }, offset: t.offset } : null
+    return t && t.index >= 0 ? { drop: { kind: "new", insertAt: t.index }, offset: t.offset } : null
   }
 
   // Hold a terminal over a group: after SPRING_MS that group opens (drop onto a pane there).

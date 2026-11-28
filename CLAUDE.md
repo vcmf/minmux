@@ -97,7 +97,7 @@ Rules the code relies on but can't enforce — most past review findings broke o
   keyboard focus follows the store, never "whatever just mounted".
 - **A tab holds one machine's terminals** (this computer, one ssh host, or one other minmux):
   `lib/origin`. Every action that adds a terminal to a tab goes through `fitsTab` /
-  `splitActivePane`'s check; the sidebar lists each machine's tabs under it.
+  `addTerminal` in the store (moves: `fitsTab`); the sidebar lists each machine under Remote.
 - **Store actions return the same reference when nothing changed** — `tabs`/`sessions`
   subscribers trigger WebGL reconcile and a workspace save (`replaceTab`, `markSeen`, …).
 - **`useShallow` selectors return primitives** (flatten to `[id, value, …]`); new objects per

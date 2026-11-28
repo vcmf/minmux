@@ -485,7 +485,8 @@ connecting / needs-you / down dots, and the find-a-host and ssh-config buttons.
 
 - Under Remote, each machine with a badge saying how it's reached: **SSH** (a globe, in the
   host's colour) or **TAILSCALE** (a blue monitor, another minmux).
-- An ssh host lists this window's own tabs on it, exactly as Sessions shows a tab.
+- An ssh host lists this window's own tabs on it, exactly as Sessions shows a tab. In the
+  sidebar only Sessions' tabs reorder by dragging; a machine's tabs reorder in the tab bar.
 - Another minmux lists its tabs (as that machine reports them), each with the panes you
   **follow** (opened here); "Show all N panes" lists the rest, and opening one follows it. A
   followed pane that machine doesn't list now (not reachable) still leads back to its tab.
@@ -493,7 +494,8 @@ connecting / needs-you / down dots, and the find-a-host and ssh-config buttons.
   minmux on my other machines…", remembered under the old toggle's key), then runs while the
   section is open; scrolling never switches it.
 - **One machine per tab** (`lib/origin`): a tab holds terminals of one origin, `local`,
-  `ssh:<host>` or `peer:<machine>`; folder and file entries are views and go anywhere. A drop
+  `ssh:<host>` or `peer:<machine>`; folder and file entries are views and go anywhere. One
+  rule (`fits`) decides, and every new terminal joins a tab through the store's `addTerminal`. A drop
   into another machine's tab is refused (no drop hint either). A split or an opened host,
   folder or remote pane whose machine differs from the focused tab's opens a tab of its own.
   Nothing new starts in another minmux's tab (there is no "start a pane over there" yet). A tab

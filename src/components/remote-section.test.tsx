@@ -75,6 +75,10 @@ describe("Remote, the sidebar's last section", () => {
     expect(sessionsList()).not.toContain("deploy-shell")
     expect(within(body()).getByText("SSH")).toBeInTheDocument()
     expect(within(body()).getAllByText(/1 pane/).length).toBeGreaterThan(0) // host line + its tab
+    // Reordered in the tab bar, not here: only Sessions' tabs drag in the sidebar.
+    expect(body().querySelector("[data-tab-drag]")).toBeNull()
+    expect(body().querySelector('.tree-group > .tree-row:first-child[draggable="true"]')).toBeNull()
+    expect(document.querySelectorAll(".sidebar-sessions > [data-tab-drag]")).toHaveLength(1)
   })
 
   it("another minmux: the panes you follow, Show all for the rest, opened in a tab of their own", () => {
@@ -125,7 +129,7 @@ describe("Remote, the sidebar's last section", () => {
       return 0
     })
     const scroll = vi.fn()
-    Element.prototype.scrollIntoView = scroll
+    Element.prototype.scrollTo = scroll as never
     fireEvent.click(screen.getByRole("button", { name: "Remote" }))
     expect(ipc.machinesList).toHaveBeenLastCalledWith(true)
     expect(scroll).toHaveBeenCalled()
@@ -192,6 +196,17 @@ describe("Remote, the sidebar's last section", () => {
     expect(st().sessions[sid]!.title).toBe("terminal · mini")
     act(() => st().openFolder("/Users/me/notes"))
     expect(within(body()).getByText("notes")).toBeInTheDocument()
+  })
+
+  it("a terminal waiting in another machine's tab shows in the header, even folded", () => {
+    st().newTab(hostShellOption(testHost("prod")))
+    const id = st().tabs[0]!.activeSessionId
+    useStore.setState((s) => ({
+      sessions: { ...s.sessions, [id]: { ...s.sessions[id]!, status: "attention" } },
+    }))
+    localStorage.setItem("minmux.sidebar.remoteOpen", "0")
+    render(<Sidebar />)
+    expect(document.querySelector(".remote-head .dot.amber")).not.toBeNull()
   })
 
   it("a hidden host keeps its open tabs listed, with nothing to start on it", () => {

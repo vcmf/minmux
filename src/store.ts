@@ -2,7 +2,7 @@ import { create, type StateCreator } from "zustand"
 import { leavingView, withView, withoutView, type ViewKind } from "./lib/view-tabs"
 import { moveTo } from "./lib/tab-order"
 import { moveTerminal as moveTerminalPure, type GroupDrop } from "./lib/group-move"
-import { acceptsOrigin, fitsTab, sessionOrigin, shellOrigin } from "./lib/origin"
+import { fits, fitsTab, sessionOrigin } from "./lib/origin"
 import type { PeerRef, Session, ShellOption, SshHost, Tab } from "./types"
 import type { PrRef } from "./lib/pr-detail"
 import {
@@ -421,19 +421,25 @@ export function focusedTerminal(state: Pick<AppState, "tabs" | "activeTabId">): 
 export const isSessionVisible = (sessionId: string): boolean =>
   isVisibleIn(useStore.getState(), sessionId)
 
+/** The only way a new terminal joins a tab: placed there, or in a tab of its own (lib/origin). */
+function addTerminal(
+  state: AppState,
+  tab: Tab,
+  session: Session,
+  place: (root: Tab["root"]) => Tab["root"],
+): Partial<AppState> {
+  const sessions = { ...state.sessions, [session.id]: session }
+  if (!fits(tab, state.sessions, sessionOrigin(session))) {
+    const fresh = makeTab(newId(), "", makeLeaf(newId(), session.id), session.id)
+    return { sessions, tabs: [...state.tabs, fresh], activeTabId: fresh.id }
+  }
+  const root = place(tab.root)
+  return { sessions, tabs: replaceTab(state.tabs, tab.id, (t) => withFocus(t, session.id, root)) }
+}
+
 // Split the active tab's active pane with a new session (shell + cwd + direction).
 // Shared by splitActive (inherit the active pane) and openFolderInSplit (agents board);
 // each caller resolves its own shell/cwd, this owns the pane-tree mechanics.
-/** A new terminal as a tab of its own, focused (one on another machine than the tab's: lib/origin). */
-function ownTab(state: AppState, session: Session): Partial<AppState> {
-  const fresh = makeTab(newId(), "", makeLeaf(newId(), session.id), session.id)
-  return {
-    sessions: { ...state.sessions, [session.id]: session },
-    tabs: [...state.tabs, fresh],
-    activeTabId: fresh.id,
-  }
-}
-
 function splitActivePane(
   state: AppState,
   opts: { shell: ShellOption; cwd?: string; direction: "row" | "column"; reopen?: ReopenCwd },
@@ -441,14 +447,10 @@ function splitActivePane(
   const tab = state.tabs.find((t) => t.id === state.activeTabId)
   if (!tab) return {}
   const session = makeSession(opts.shell, opts.cwd, opts.reopen)
-  // A terminal on another machine than the focused one's: a tab of its own, never a split.
-  if (!acceptsOrigin(tab, state.sessions, shellOrigin(opts.shell))) return ownTab(state, session)
   // Beside the focused entry's pane.
-  const root = splitNode(tab.root, tab.activeEntryId, opts.direction, session.id, newId(), newId())
-  return {
-    sessions: { ...state.sessions, [session.id]: session },
-    tabs: state.tabs.map((t) => (t.id === tab.id ? withFocus(t, session.id, root) : t)),
-  }
+  return addTerminal(state, tab, session, (root) =>
+    splitNode(root, tab.activeEntryId, opts.direction, session.id, newId(), newId()),
+  )
 }
 
 /** Whether a hint for `alias` still has a question to ask: ask mode, and no entry decides it. */
@@ -1265,16 +1267,10 @@ export const useStore = create<AppState>()(
         if (!from) return {}
         const { shell, cwd } = from
         const session = makeSession(shell, cwd, shell.remote ? reopenFor(src) : undefined)
-        // Another machine than the focused terminal's (a local folder in an ssh tab): its own tab.
-        if (!acceptsOrigin(tab, state.sessions, shellOrigin(shell))) {
-          const next = ownTab(state, session)
-          return { ...next, ...hintFor(state, shell, next) }
-        }
-        const root = addSurface(tab.root, pane.id, session.id)
-        const next = {
-          sessions: { ...state.sessions, [session.id]: session },
-          tabs: replaceTab(state.tabs, tab.id, (t) => withFocus(t, session.id, root)),
-        }
+        // (a local folder focused in an ssh tab: its terminal gets a tab of its own)
+        const next = addTerminal(state, tab, session, (root) =>
+          addSurface(root, pane.id, session.id),
+        )
         return { ...next, ...hintFor(state, shell, next) }
       }),
 
@@ -1302,18 +1298,18 @@ export const useStore = create<AppState>()(
           unread: false,
           peer: { ...peer },
         }
-        const sessions = { ...state.sessions, [session.id]: session }
-        // Into the focused tab only when it's that machine's; else a tab of its own (lib/origin).
+        // Beside the focus when the focused tab is that machine's; else a tab of its own.
         const pane = active && findPane(active.root, active.activeEntryId)
-        if (active && pane && acceptsOrigin(active, state.sessions, sessionOrigin(session))) {
-          const root = addSurface(active.root, pane.id, session.id)
-          return {
-            sessions,
-            tabs: replaceTab(state.tabs, active.id, (t) => withFocus(t, session.id, root)),
-          }
-        }
+        if (active && pane)
+          return addTerminal(state, active, session, (root) =>
+            addSurface(root, pane.id, session.id),
+          )
         const fresh = makeTab(newId(), "", makeLeaf(newId(), session.id), session.id)
-        return { sessions, tabs: [...state.tabs, fresh], activeTabId: fresh.id }
+        return {
+          sessions: { ...state.sessions, [session.id]: session },
+          tabs: [...state.tabs, fresh],
+          activeTabId: fresh.id,
+        }
       })
       // Switched to the tab already showing it: what's now on screen counts as seen.
       const now = get().activeTabId

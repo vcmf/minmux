@@ -2,7 +2,7 @@
 // control). A tab holds terminals of one origin only, so the sidebar can list each machine's
 // tabs under it (docs/design/REMOTE_CONTROL.md, "Remote in the sidebar"). Folder and file
 // entries are views, not processes: they have no origin and go anywhere. Pure.
-import { allSessionIds, findPane } from "./pane-tree"
+import { allSessionIds } from "./pane-tree"
 import type { Session, ShellOption, Tab } from "../types"
 
 /** "local", "ssh:<hostId>" or "peer:<machine key>". */
@@ -30,30 +30,17 @@ export function tabOrigin(tab: Tab, sessions: Record<string, Session>): Origin {
   return LOCAL
 }
 
-/** Where a new terminal beside the tab's focus belongs: its terminal's machine (in a tab saved
- *  before the rule, the focused one's, not the first's). */
-export function focusOrigin(tab: Tab, sessions: Record<string, Session>): Origin {
-  const s = sessions[tab.activeSessionId]
-  return s ? sessionOrigin(s) : tabOrigin(tab, sessions)
+// A tab with no terminal (folders, files: views go anywhere) takes any; one saved before the
+// rule (several machines) takes any of its machines'.
+/** The one rule: may a terminal of `origin` join `tab` (moved, split or opened beside its focus)? */
+export function fits(tab: Tab, sessions: Record<string, Session>, origin: Origin): boolean {
+  const others = allSessionIds(tab.root).flatMap((id) => (sessions[id] ? [sessions[id]!] : []))
+  return others.length === 0 || others.some((s) => sessionOrigin(s) === origin)
 }
 
-/** May entry `id` go into `tab`? A view anywhere; a terminal into its own tab (rearranging),
- *  a tab with no terminal, or one with a terminal of its machine. */
+/** May entry `id` be moved into `tab`? (a view always; a terminal rearranging its own tab too) */
 export function fitsTab(id: string, tab: Tab, sessions: Record<string, Session>): boolean {
   const s = sessions[id]
-  if (!s || findPane(tab.root, id)) return true
-  const mine = sessionOrigin(s)
-  const others = allSessionIds(tab.root).flatMap((x) => (sessions[x] ? [sessions[x]!] : []))
-  return others.length === 0 || others.some((o) => sessionOrigin(o) === mine)
-}
-
-/** May a new terminal of `origin` go beside the tab's focus? Its machine's tab, or one with no
- *  terminal yet (a folder or file: views go anywhere, so the terminal may join them). */
-export function acceptsOrigin(
-  tab: Tab,
-  sessions: Record<string, Session>,
-  origin: Origin,
-): boolean {
-  if (!allSessionIds(tab.root).some((id) => sessions[id])) return true
-  return focusOrigin(tab, sessions) === origin
+  if (!s || allSessionIds(tab.root).includes(id)) return true
+  return fits(tab, sessions, sessionOrigin(s))
 }
