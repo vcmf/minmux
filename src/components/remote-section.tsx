@@ -42,7 +42,11 @@ const OPEN_KEY = "minmux.sidebar.remoteOpen"
 // A per-window convenience: storage can be missing or throw (private mode, tests).
 const readOpen = () => {
   try {
-    return localStorage.getItem(OPEN_KEY) !== "0"
+    const v = localStorage.getItem(OPEN_KEY)
+    if (v !== null) return v !== "0"
+    // Before Remote moved into the list it was a panel, folded unless opened: keep that choice.
+    const old = localStorage.getItem("minmux.sidebar.remoteCollapsed")
+    return old === null ? true : old === "0"
   } catch {
     return true
   }
@@ -159,17 +163,13 @@ export function RemoteSection({
       const r = s.remote
       if (!r || s.peer || out.some((x) => x.host.hostId === r.hostId)) continue
       const known = hosts.find((h) => h.hostId === r.hostId)
-      out.push(
-        known
-          ? { host: known, missing: known.hidden ? ("hidden" as const) : undefined }
-          : {
-              host: { hostId: r.hostId, label: r.label, target: r.target, env: r.env },
-              missing: "gone" as const,
-            },
-      )
+      const saved = { hostId: r.hostId, label: r.label, target: r.target, env: r.env }
+      if (known) out.push({ host: known, missing: known.hidden ? "hidden" : undefined })
+      // Before main's host list arrives nothing is known gone: listed as saved, as usual.
+      else out.push({ host: saved, missing: loaded ? "gone" : undefined })
     }
     return out
-  }, [shownHosts, sessions, hosts])
+  }, [shownHosts, sessions, hosts, loaded])
   const followed = useMemo(() => {
     const m = new Map<string, Map<string, string>>() // machine key → its pane → our session
     // From that machine's own tabs: a tab saved before one machine per tab, listed elsewhere,
@@ -187,14 +187,16 @@ export function RemoteSection({
   // (main keeps those connected and their entries current; the rest would be a frozen list).
   const listing = look && open
   const peerMachines = useMemo(() => {
+    // (any machine a pane is shown from, a tab saved with mixed machines too: main keeps it live)
+    const shown = new Set(Object.values(sessions).flatMap((x) => (x.peer ? [x.peer.key] : [])))
     const out: { key: string; label: string; m?: MachineView }[] = machines
-      .filter((m) => listing || followed.has(m.key))
+      .filter((m) => listing || shown.has(m.key))
       .map((m) => ({ key: m.key, label: m.label, m }))
     for (const s of Object.values(sessions))
       if (s.peer && !out.some((x) => x.key === s.peer!.key))
         out.push({ key: s.peer.key, label: s.peer.machine })
     return out
-  }, [machines, sessions, listing, followed])
+  }, [machines, sessions, listing])
 
   // Looking for the other minmux costs a background process probing the tailnet: only once
   // asked for, and while the section is open (not on every scroll past it).
@@ -256,7 +258,12 @@ export function RemoteSection({
   return (
     <>
       <div ref={header} className={`remote-head${view.stuck ? " stuck" : ""}`} data-tab-drag-off>
-        <button className="tree-caret tree-icon" onClick={toggle} aria-label="Fold Remote">
+        <button
+          className="tree-caret tree-icon"
+          onClick={toggle}
+          aria-expanded={open}
+          aria-label={open ? "Fold Remote" : "Unfold Remote"}
+        >
           {open ? <CaretDown size={13} /> : <CaretRight size={13} />}
         </button>
         <button

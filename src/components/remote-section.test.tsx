@@ -129,11 +129,14 @@ describe("Remote, the sidebar's last section", () => {
       return 0
     })
     const scroll = vi.fn()
+    const realScroll = Element.prototype.scrollTo
     Element.prototype.scrollTo = scroll as never
+    expect(screen.getByLabelText("Unfold Remote")).toHaveAttribute("aria-expanded", "false")
     fireEvent.click(screen.getByRole("button", { name: "Remote" }))
     expect(ipc.machinesList).toHaveBeenLastCalledWith(true)
     expect(scroll).toHaveBeenCalled()
     raf.mockRestore()
+    Element.prototype.scrollTo = realScroll
   })
 
   it("a followed pane closes from its row; a folder beside it doesn't list it twice", () => {
@@ -236,6 +239,20 @@ describe("Remote, the sidebar's last section", () => {
     expect(within(body()).getByText("refactor auth")).toBeInTheDocument()
   })
 
+  it("a Remote folded before the update stays folded", () => {
+    localStorage.setItem("minmux.sidebar.remoteCollapsed", "1")
+    render(<Sidebar />)
+    expect(screen.getByLabelText("Unfold Remote")).toBeInTheDocument()
+    localStorage.removeItem("minmux.sidebar.remoteCollapsed")
+  })
+
+  it("before the host list arrives, a saved ssh tab's host isn't called gone", () => {
+    useStore.setState({ sshHostsLoaded: false })
+    st().newTab(hostShellOption(testHost("prod")))
+    render(<Sidebar />)
+    expect(within(body()).getByTitle("Open a terminal on prod")).not.toBeDisabled()
+  })
+
   it("a hidden host keeps its open tabs listed, with nothing to start on it", () => {
     st().setSshHosts([{ ...testHost("prod"), hidden: true }])
     st().newTab(hostShellOption(testHost("prod")))
@@ -259,6 +276,7 @@ describe("Remote, the sidebar's last section", () => {
   })
 
   it("a host gone from ~/.ssh/config keeps its tabs listed, with nothing to start on it", () => {
+    st().setSshHosts([]) // the list arrived, without it
     st().newTab(hostShellOption(testHost("old")))
     render(<Sidebar />)
     const open = within(body()).getByTitle("old is no longer in ~/.ssh/config")
