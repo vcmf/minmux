@@ -498,21 +498,22 @@ matrix, apart from the renderer's reducer and its known flaw. Main feeds it ever
   devices and unlisted panes; main checks the device may send, an agent leads the pane and its
   turn is on (or a dialog is up), then presses its interrupt keys (`agents/interrupt.ts`: one
   Esc for Claude and Codex, Esc twice 150 ms apart for OpenCode, whose first Esc only arms).
-  They count as desktop keys for the wait tracker. Claude fires no hook on Esc, so main then
-  reads the desktop's own screen for ~3 s: one more "What should Claude do instead?" (Codex:
-  "Conversation interrupted") than before the key ends the lead's turn in the turn tracker,
-  unless a newer turn began since the key. Sub-agents stay (a background one runs on through
-  Esc; each reports its own stop). No such line (or no window): the turn ends with the agent's
-  next hook as before. The phone moves queued messages back into the box before it sends the
-  interrupt, says "Esc sent · waiting for Claude to stop", and shows the stop only once the
-  pane list says the turn is over or the transcript records the interrupt. Claude's
+  They count as desktop keys for the wait tracker. Claude fires no hook on Esc, so once the
+  keys are written main takes the turn as over in the turn tracker, sub-agents with it (Esc
+  stops the foreground ones; the hooks don't say which run in the background). A pane the
+  tracker doesn't know stays unknown. If the agent didn't stop, its next hook puts the turn
+  back on; the wait tracker is unchanged and still keeps a message's Enter from answering a
+  dialog. The phone moves queued messages back into the box before it sends the interrupt and
+  shows the stop (header, divider) as soon as main answers `ok`; the transcript's own line for
+  that stop then replaces the phone's divider. Claude's
   `[Request interrupted by user…]` and Codex's `turn_aborted` are an "interrupted" chat item.
 - **Attach an image.** `POST /api/upload` on the worker: our page's Origin, an approved device
   that may send, `image/png|jpeg|gif|webp` whose first bytes agree, at most 10 MB, one at a time
   per device. Saved as `configDir()/remote-uploads/<run>/<random>.<ext>` (0600, folder 0700);
   earlier runs' folders go after a week. The message carries the path: Claude Code and Codex
   both read an image from a path in the prompt. Not for ssh panes (the file is on this
-  machine). For a WSL pane, main rewrites this run's upload paths in the message to `/mnt/<drive>/…`.
+  machine). A path with spaces is quoted. For a WSL pane, main rewrites this run's upload paths
+  in the message to `/mnt/<drive>/…`.
 - The Skill tool shows Phosphor's Lightning, the Artifact tool its Browser icon.
 
 ## Remote in the sidebar (2026-11-28)

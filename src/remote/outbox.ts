@@ -87,7 +87,11 @@ export function useOutbox(
     },
     [flush],
   )
-  const discard = useCallback((id: string) => setOut((x) => x.filter((o) => o.id !== id)), [])
+  const discard = useCallback((id: string) => {
+    // Now, not on the next render: a flush in the same tick must not send it.
+    ref.current = ref.current.filter((o) => o.id !== id)
+    setOut((x) => x.filter((o) => o.id !== id))
+  }, [])
   const takeQueued = useCallback((pane: string) => {
     const taken = queuedFor(ref.current, pane)
     const ids = new Set(taken.map((o) => o.id))

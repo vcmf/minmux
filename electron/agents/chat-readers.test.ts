@@ -197,9 +197,31 @@ describe("Claude transcript", () => {
       result: "Looks fine",
     })
     expect(items[2]).toMatchObject({
-      agent: { type: "agent", description: "Find callers", background: true },
+      agent: { type: "general-purpose", description: "Find callers", background: true },
     })
     expect(items[2]).not.toHaveProperty("done")
+    expect(items[1]).not.toHaveProperty("stopped")
+    // An interrupt cut the other short: its reader says so (the phone reads the flag).
+    fs.appendFileSync(
+      f,
+      line({
+        type: "user",
+        uuid: "r2",
+        message: {
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "t2",
+              is_error: true,
+              content: "[Request interrupted by user for tool use]",
+            },
+          ],
+        },
+      }),
+    )
+    const r = claudeChat([f])
+    const all = await r.read()
+    expect(all.find((i) => i.id === "a1:1")).toMatchObject({ stopped: true })
   })
 
   it("no file yet: nothing", async () => {

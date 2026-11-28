@@ -225,21 +225,19 @@ export function setupRemoteControl(deps: RemoteControlDeps) {
       })
       if (no) return { ok: false, reason: no }
       const agent = x?.agent ?? deps.leadOf?.(pane)?.agent
-      const r = await pressInterrupt(
+      const ok = await pressInterrupt(
         {
           write: (p, data) => deps.writePty?.(p, data) ?? false,
           typed: (p, data) => localKeys(p, data),
-          screen: (p) => deps.screen?.(p) ?? Promise.resolve(undefined),
-          mark: (p) => turns.mark(p),
-          stopped: (p, mark) => {
-            turns.interrupted(p, mark)
+          stopped: (p) => {
+            turns.interrupted(p)
             askingChanged()
           },
         },
         pane,
         agent,
       )
-      if (!r.ok) return { ok: false, reason: "error" }
+      if (!ok) return { ok: false, reason: "error" }
       const name = t.list().find((d) => d.id === deviceId)?.name ?? "a device"
       send("remote:typed", pane, name)
       return { ok: true }

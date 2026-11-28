@@ -162,6 +162,22 @@ describe("PaneView", () => {
     expect(screen.queryByText(/Queued ·/)).toBeNull()
   })
 
+  it("a queued message removed is never sent by a flush in the same tick", () => {
+    const listeners = new Set<(m: HostMessage) => void>()
+    const { sent } = setup({
+      pane: pane({ working: true, status: "working" }),
+      subscribe: (fn) => (listeners.add(fn), () => void listeners.delete(fn)),
+    })
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "drop me" } })
+    fireEvent.click(screen.getByLabelText("Queue message"))
+    const free = pane({ status: "idle" })
+    act(() => {
+      fireEvent.click(screen.getByText("Remove"))
+      listeners.forEach((f) => f({ t: "panes", panes: { tabs: [], panes: [free], stale: false } }))
+    })
+    expect(sent.filter((m) => m.t === "send")).toEqual([])
+  })
+
   it("a send refused as mid-turn is queued, not failed", () => {
     const { sent, push } = setup()
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "next" } })
@@ -254,29 +270,39 @@ describe("PaneView", () => {
     expect(sent[sent.length - 1]).toEqual({ t: "interrupt", pane: "p" })
     expect(box.value).toBe("open a PR\ntag me")
     expect(screen.getByText("2 queued messages moved back here")).toBeInTheDocument()
+    expect(screen.getByText("Pressing Esc…")).toBeInTheDocument()
+    // Main says the keys went (it ended the turn then): stopped at once.
     push({ t: "interrupted", pane: "p", ok: true })
-    // Esc written, not yet seen working: says so, no "stopped" yet.
-    expect(screen.getByText("Esc sent · waiting for Claude to stop")).toBeInTheDocument()
-    expect(screen.queryByText("Interrupted")).toBeNull()
-    expect(screen.getByText(/Claude · working/)).toBeInTheDocument()
-    // The transcript says it stopped (main couldn't read the screen: no window).
-    push({ t: "chat", pane: "p", items: [{ id: "i", kind: "interrupted" }] })
     expect(screen.getByText("Claude · waiting for you")).toBeInTheDocument()
-    expect(screen.getAllByText("Interrupted")).toHaveLength(1)
-    expect(screen.queryByText(/Esc sent/)).toBeNull()
+    expect(screen.getByText("Interrupted")).toBeInTheDocument()
+    expect(screen.getByText("What should Claude do instead?")).toBeInTheDocument()
+    expect(screen.queryByText("Pressing Esc…")).toBeNull()
     expect(box.placeholder).toBe("Tell Claude what to do instead")
+    // The transcript's own line for this stop replaces ours: one divider.
+    push({ t: "chat", pane: "p", items: [{ id: "i", kind: "interrupted", seq: 1 }] })
+    expect(screen.getAllByText("Interrupted")).toHaveLength(1)
   })
 
-  it("stop: stopped once main says the turn is over", () => {
+  it("stop: an older interrupt line doesn't hide this stop's; a new turn ends the stopped state", () => {
     const { push, rerender } = setup({ pane: pane({ working: true, status: "working" }) })
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [
+        { id: "old", kind: "interrupted", seq: 1 },
+        { id: "u", kind: "user", text: "go on", seq: 2 },
+      ],
+    })
     fireEvent.click(screen.getByLabelText("More actions"))
     fireEvent.click(screen.getByText("Stop Claude"))
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Claude" }))
     push({ t: "interrupted", pane: "p", ok: true })
-    expect(screen.queryByText("What should Claude do instead?")).toBeNull()
+    expect(screen.getAllByText("Interrupted")).toHaveLength(2) // the old one and this stop's
     rerender({ pane: pane({ status: "idle" }) })
-    expect(screen.getByText("Claude · waiting for you")).toBeInTheDocument()
-    expect(screen.getByText("What should Claude do instead?")).toBeInTheDocument()
+    rerender({ pane: pane({ working: true, status: "working" }) }) // its next hook: working again
+    expect(screen.queryByText("Claude · waiting for you")).toBeNull()
+    expect(screen.getAllByText("Interrupted")).toHaveLength(1)
   })
 
   it("stop refused: says why; view-only devices get no actions", () => {
@@ -294,6 +320,22 @@ describe("PaneView", () => {
     fireEvent.click(screen.getByLabelText("More actions"))
     expect(screen.queryByText("Stop Claude")).toBeNull()
     expect(screen.getByText("Attach an image")).toBeInTheDocument()
+  })
+
+  it("attach: a path with spaces goes quoted", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ path: "C:\\Users\\John Smith\\up\\a.png" })),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    const { sent, r } = setup()
+    const input = r.container.querySelector("input[type=file]") as HTMLInputElement
+    const f = new File([new Uint8Array([1])], "a.png", { type: "image/png" })
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [f] } })
+    })
+    fireEvent.click(screen.getByLabelText("Send"))
+    expect(sent[sent.length - 1]).toMatchObject({ text: '"C:\\Users\\John Smith\\up\\a.png"' })
+    vi.unstubAllGlobals()
   })
 
   it("attach: uploads the image, sends its path with the message", async () => {

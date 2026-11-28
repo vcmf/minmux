@@ -24,23 +24,15 @@ describe("turn tracker", () => {
     expect(run(t, { event: "PostToolUse" }, { event: "Stop" })).toBe("between")
   })
 
-  it("an interrupt the screen confirmed ends that turn; sub-agents report their own stop", () => {
+  it("an interrupt ends the turn and its sub-agents; the next hook corrects it", () => {
     const t = new TurnTracker()
-    run(t, { event: "UserPromptSubmit" })
-    let mark = t.mark(P)
-    t.interrupted(P, mark)
+    t.interrupted(P) // unknown pane: stays unknown
+    expect(t.turn(P)).toBe("working")
+    run(t, { event: "UserPromptSubmit" }, { event: "SubagentStart", agentId: "a" })
+    t.interrupted(P)
     expect(t.turn(P)).toBe("between")
-    // A background sub-agent runs on through Esc: the pane stays on until it stops.
-    run(t, { event: "UserPromptSubmit" }, { event: "SubagentStart", agentId: "bg" })
-    t.interrupted(P, t.mark(P))
-    expect(t.turn(P)).toBe("working")
-    expect(run(t, { event: "SubagentStop", agentId: "bg" })).toBe("between")
-    // A newer turn began after the key: the confirmation is for the old one, ignored.
-    run(t, { event: "UserPromptSubmit" })
-    mark = t.mark(P)
-    run(t, { event: "Stop" }, { event: "UserPromptSubmit" })
-    t.interrupted(P, mark)
-    expect(t.turn(P)).toBe("working")
+    // It didn't stop after all: its next event puts the turn back on.
+    expect(run(t, { event: "PreToolUse" })).toBe("working")
   })
 
   it("an auto-compaction mid-turn keeps the turn on", () => {

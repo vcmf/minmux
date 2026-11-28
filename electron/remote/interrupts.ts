@@ -1,13 +1,12 @@
 // A device's Stop (docs/design/REMOTE_CONTROL.md, "Stop"): main checks the device, the pane and
-// its agent, presses the agent's interrupt keys, then watches the desktop's own screen for the
-// agent's "interrupted" line: Claude fires no hook on Esc, so that's the turn's only end it shows.
+// its agent, presses the agent's interrupt keys and takes the turn as over (Claude fires no hook
+// on Esc). If the agent didn't stop, its next hook says so; the wait tracker still keeps a
+// message's Enter from answering a dialog.
 import type { AgentKind } from "../../src/lib/agent-graph"
 import type { InterruptRefusal, Permission } from "../../src/lib/remote-protocol"
-import { interruptKeys, interruptShown } from "../agents/interrupt"
+import { interruptKeys } from "../agents/interrupt"
 
 export const KEY_GAP_MS = 150 // between two keys of one interrupt (OpenCode's Esc, Esc)
-export const LOOK_EVERY_MS = 300
-export const LOOKS = 10 // ~3 s of looking for the agent's "interrupted" line
 
 /** Why a device may not stop this pane's agent now, or null when it may. */
 export function interruptRefusal(p: {
@@ -26,37 +25,24 @@ export function interruptRefusal(p: {
 export interface InterruptDeps {
   write: (pane: string, data: string) => boolean // false: no live PTY
   typed: (pane: string, data: string) => void // counts as the desktop's keys (closes dialogs)
-  screen: (pane: string) => Promise<string[] | null | undefined>
-  mark?: (pane: string) => number // the turn on as the key goes (stopped() names it)
-  stopped: (pane: string, mark: number) => void // the screen showed that turn is over
+  stopped: (pane: string) => void // the keys went: the turn is over
   delay?: (ms: number) => Promise<void>
 }
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
-/** Presses the agent's interrupt keys; resolves once they're written. Watching the screen for
- *  the turn's end goes on after (`watched` resolves when that's settled, for tests). */
+/** Presses the agent's interrupt keys; true once they're all written (the turn is then over). */
 export async function pressInterrupt(
   d: InterruptDeps,
   pane: string,
   agent: AgentKind | undefined,
-): Promise<{ ok: boolean; watched: Promise<void> }> {
-  const delay = d.delay ?? wait
-  const before = await d.screen(pane)
-  const mark = d.mark?.(pane) ?? 0
+): Promise<boolean> {
   const keys = interruptKeys(agent)
   for (let i = 0; i < keys.length; i++) {
-    if (i > 0) await delay(KEY_GAP_MS)
-    if (!d.write(pane, keys[i]!)) return { ok: false, watched: Promise.resolve() }
+    if (i > 0) await (d.delay ?? wait)(KEY_GAP_MS)
+    if (!d.write(pane, keys[i]!)) return false
     d.typed(pane, keys[i]!)
   }
-  const watched = (async () => {
-    for (let i = 0; i < LOOKS; i++) {
-      await delay(LOOK_EVERY_MS)
-      const now = await d.screen(pane)
-      if (!now) return // no window (or no terminal for it): the agent's own hooks tell
-      if (interruptShown(agent, before, now)) return d.stopped(pane, mark)
-    }
-  })().catch(() => {})
-  return { ok: true, watched }
+  d.stopped(pane)
+  return true
 }

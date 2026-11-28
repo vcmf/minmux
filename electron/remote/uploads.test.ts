@@ -76,6 +76,11 @@ describe("uploads for a WSL pane", () => {
       `look /mnt/c/Users/me/AppData/Roaming/minmux/remote-uploads/2026-11-28-ab12/${name} and C:\\other.png`,
     )
     expect(wslUploads("no images", dir)).toBe("no images")
+    // A user name with a space: the phone quotes the path; the quotes stay around the new one.
+    const spaced = "C:\\Users\\John Smith\\up"
+    expect(wslUploads(`see "${spaced}\\${name}"`, spaced)).toBe(
+      `see "/mnt/c/Users/John Smith/up/${name}"`,
+    )
     expect(wslUploads(`x /a/${name}`, "/a")).toBe(`x /a/${name}`) // not Windows: left as is
   })
 })

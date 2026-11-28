@@ -22,7 +22,7 @@ import {
   turnStart,
   type CallState,
 } from "./turn-state"
-import { uploadImage } from "./upload"
+import { quotePath, uploadImage } from "./upload"
 import { TerminalView } from "./terminal-view"
 import { AnswerCard } from "./answer-card"
 import { PaneIcon } from "./pane-icon"
@@ -78,16 +78,12 @@ export function PaneView({
   const out = outbox.out
   const [draft, setDraft] = useState("")
   const [sheet, setSheet] = useState<null | "actions" | "stop">(null)
-  // A stop from here: pressing (asked main), sent (Esc written, the agent not seen stopping yet),
-  // stopped (main ended the turn, or the transcript says so). `after`: the last item then.
-  const [stop, setStop] = useState<{
-    phase: "pressing" | "sent" | "stopped"
-    after?: string
-  } | null>(null)
+  // A stop from here: pressing (asked main), then stopped once main says the keys went (it ends
+  // the turn then). `afterSeq`: the newest item's place then (the transcript's own divider for
+  // this stop comes after it).
+  const [stop, setStop] = useState<{ phase: "pressing" | "stopped"; afterSeq: number } | null>(null)
   const stopped = stop?.phase === "stopped"
   const [stopNote, setStopNote] = useState("")
-  const paneRef = useRef(pane)
-  paneRef.current = pane
   const [moved, setMoved] = useState(0) // queued messages put back into the box by a stop
   const [images, setImages] = useState<{ path: string; name: string }[]>([])
   const [attachNote, setAttachNote] = useState("")
@@ -107,10 +103,7 @@ export function PaneView({
       subscribe((m) => {
         if (m.t === "chat" && m.pane === pane.id) setChat((s) => applyChat(s, m))
         if (m.t === "interrupted" && m.pane === pane.id) {
-          // Esc written: stopped once the turn is seen over (it may already be).
-          setStop((st) =>
-            !m.ok || !st ? null : { ...st, phase: paneRef.current.working ? "sent" : "stopped" },
-          )
+          setStop((st) => (m.ok && st ? { ...st, phase: "stopped" } : null))
           setStopNote(m.ok ? "" : STOP_REFUSED[m.reason ?? "error"])
         }
       }),
@@ -123,14 +116,6 @@ export function PaneView({
     if (pane.working && !wasWorking.current) setStop((st) => (st?.phase === "stopped" ? null : st))
     wasWorking.current = !!pane.working
   }, [pane.working])
-  // Esc sent: the agent stopped once main says its turn is over, or its transcript says so.
-  const sentAt = stop?.phase === "sent" ? chat.items.findIndex((i) => i.id === stop.after) : -2
-  const seenStop =
-    sentAt > -2 &&
-    (!pane.working || chat.items.slice(sentAt + 1).some((i) => i.kind === "interrupted"))
-  useEffect(() => {
-    if (seenStop) setStop((st) => (st?.phase === "sent" ? { ...st, phase: "stopped" } : st))
-  }, [seenStop])
 
   // Chat for an agent pane, the terminal for a shell; either can be switched to.
   const [view, setView] = useState<"chat" | "terminal">(pane.kind === "agent" ? "chat" : "terminal")
@@ -153,8 +138,9 @@ export function PaneView({
   const matched = matchAgents(pane.agents, items)
   const now = useNow(working || (pane.agents?.length ?? 0) > 0)
   // Stopped from here, until the transcript's own "interrupted" line comes after that point.
-  const stopAt = stopped ? items.findIndex((i) => i.id === stop.after) : -1
-  const localDivider = !!stopped && !items.slice(stopAt + 1).some((i) => i.kind === "interrupted")
+  // One divider per stop: ours until the transcript's own line for it comes.
+  const localDivider =
+    stopped && !items.some((i) => i.kind === "interrupted" && (i.seq ?? -1) > stop.afterSeq)
   const canStop = permission !== "view" && online && pane.kind === "agent" && (working || asking)
   const canAttach = permission !== "view" && pane.started && pane.kind !== "ssh"
 
@@ -166,7 +152,7 @@ export function PaneView({
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const body = draft.trim()
-    const text = [body, ...images.map((i) => i.path)].filter(Boolean).join(" ")
+    const text = [body, ...images.map((i) => quotePath(i.path))].filter(Boolean).join(" ")
     if (!text || !canSend) return
     if (pane.working) outbox.queue(pane.id, text)
     else outbox.enqueue(pane.id, text)
@@ -187,7 +173,7 @@ export function PaneView({
     setSheet(null)
     setStopNote("")
     if (send({ t: "interrupt", pane: pane.id }))
-      setStop({ phase: "pressing", after: items[items.length - 1]?.id })
+      setStop({ phase: "pressing", afterSeq: items[items.length - 1]?.seq ?? -1 })
     else setStopNote(STOP_REFUSED.error)
   }
 
@@ -405,14 +391,9 @@ export function PaneView({
           agentName={agentName}
         />
       )}
-      {(stop?.phase === "pressing" ||
-        stop?.phase === "sent" ||
-        stopNote ||
-        moved > 0 ||
-        attachNote) && (
+      {(stop?.phase === "pressing" || stopNote || moved > 0 || attachNote) && (
         <div className="compose-notes" role="status">
           {stop?.phase === "pressing" && <span>Pressing Esc…</span>}
-          {stop?.phase === "sent" && <span>Esc sent · waiting for {agentName} to stop</span>}
           {stopNote && <span className="warn">{stopNote}</span>}
           {moved > 0 && (
             <span>

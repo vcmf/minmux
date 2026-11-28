@@ -36,6 +36,7 @@ export type ChatItem = { seq?: number; at?: number } & (
       result?: string
       error?: boolean
       done?: number
+      stopped?: boolean // the user's interrupt cut it short (its agent's reader says)
       agent?: ChatAgentCall
     }
   | { id: string; kind: "question"; questions: ChatQuestion[]; answer?: string }

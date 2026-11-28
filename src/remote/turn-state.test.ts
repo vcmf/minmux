@@ -54,12 +54,18 @@ describe("turn state", () => {
     expect(agentState(c, undefined, [c], true)).toBe("running")
     expect(agentState(c, undefined, [c], false)).toBe("stopped") // turn over, no result
     expect(agentState(c, undefined, [c, { id: "i", kind: "interrupted" }], true)).toBe("stopped")
-    expect(agentState(call({ result: "ok" }), undefined, [], true)).toBe("done")
-    const cut = call({ result: "[Request interrupted by user for tool use]", error: true })
-    expect(agentState(cut, undefined, [], true)).toBe("stopped")
+    expect(agentState(call({ result: "ok" }), undefined, [call()], true)).toBe("done")
+    const cut = call({ result: "whatever its agent wrote", error: true, stopped: true })
+    expect(agentState(cut, undefined, [cut], true)).toBe("stopped")
     const bg = call({ result: "launched", agent: { type: "a", description: "", background: true } })
-    expect(agentState(bg, undefined, [], true)).toBe("background")
-    expect(agentState(bg, undefined, [], false)).toBe("done")
+    expect(agentState(bg, undefined, [bg], true)).toBe("background")
+    expect(agentState(bg, undefined, [bg], false)).toBe("done")
+    // An earlier turn's background call is over once you've written since.
+    const later: ChatItem[] = [bg, { id: "u2", kind: "user", text: "next" }]
+    expect(agentState(bg, undefined, later, true)).toBe("done")
+    expect(agentState(c, undefined, [c, { id: "u2", kind: "user", text: "next" }], true)).toBe(
+      "done",
+    )
   })
 
   it("call and graph agree: the graph's done wins over a call without a result yet", () => {

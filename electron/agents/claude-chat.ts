@@ -84,6 +84,7 @@ export function claudeLine(o: Record<string, unknown>, log: ChatLog, lineNo: num
             ...item,
             result: clip(text, RESULT_MAX),
             error: b.is_error === true,
+            ...(b.is_error === true && INTERRUPTED.test(text) ? { stopped: true } : {}),
             ...(at ? { done: at } : {}),
           })
         else if (item?.kind === "question") log.upsert({ ...item, answer: clip(text, RESULT_MAX) })
@@ -96,7 +97,9 @@ export function claudeLine(o: Record<string, unknown>, log: ChatLog, lineNo: num
       const name = str(b.name)
       log.calls.set(str(b.id), id)
       const questions = name === "AskUserQuestion" ? questionsOf(b.input) : null
-      const agent = CLAUDE_SUBAGENT_TOOLS.has(name) ? subagentCall(b.input) : null
+      const agent = CLAUDE_SUBAGENT_TOOLS.has(name)
+        ? subagentCall(b.input, "general-purpose")
+        : null
       if (questions) log.upsert({ id, kind: "question", questions, ...when })
       else
         log.upsert({

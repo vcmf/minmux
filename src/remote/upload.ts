@@ -37,3 +37,6 @@ export async function uploadImage(file: File, fetchFn: typeof fetch = fetch): Pr
           : "Couldn't attach that image.",
   )
 }
+
+/** A path as one word in a message: quoted when it has spaces ("C:\Users\John Smith\…"). */
+export const quotePath = (p: string): string => (/\s/.test(p) ? `"${p}"` : p)

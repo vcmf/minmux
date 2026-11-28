@@ -53,7 +53,7 @@ export function agentState(
   items: ChatItem[],
   working: boolean,
 ): CallState {
-  if (call?.result !== undefined && call.error && /interrupt/i.test(call.result)) return "stopped"
+  if (call?.stopped) return "stopped"
   // An interrupt stops a sub-agent running in the foreground (a background one runs on).
   if (call && call.result === undefined && !call.agent?.background && interruptAfter(call, items))
     return "stopped"
@@ -62,7 +62,11 @@ export function agentState(
     return call?.result !== undefined ? "background" : "running"
   }
   if (!call) return "done"
-  if (call.result !== undefined) return call.agent?.background && working ? "background" : "done"
+  // Only a call of this turn may still run in the background: an earlier turn's is over.
+  const thisTurn = items.findIndex((x) => x.id === call.id) > lastUser(items)
+  if (call.result !== undefined)
+    return call.agent?.background && working && thisTurn ? "background" : "done"
+  if (!thisTurn) return "done"
   return working ? "running" : "stopped"
 }
 
