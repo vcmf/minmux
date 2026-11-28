@@ -498,7 +498,8 @@ connecting / needs-you / down dots, and the find-a-host and ssh-config buttons.
   rule (`fits`) decides, and every new terminal joins a tab through the store's `addTerminal`. A drop
   into another machine's tab is refused (no drop hint either). A split or an opened host,
   folder or remote pane whose machine differs from the focused tab's opens a tab of its own.
-  Nothing new starts in another minmux's tab (there is no "start a pane over there" yet). A tab
+  Nothing starts on another minmux from here (no "start a pane over there" yet): a split or new
+  terminal on its pane opens a local terminal, in a tab of its own. A tab
   saved before this rule keeps its mix and lists under its first terminal's machine.
 
 ## HTTPS and notifications (step 6)

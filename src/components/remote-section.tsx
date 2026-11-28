@@ -183,18 +183,18 @@ export function RemoteSection({
     }
     return m
   }, [tabs, sessions])
-  // While looking (and open), main's live list; otherwise only machines you follow panes of (the
-  // last list would freeze: nothing updates it then).
+  // While looking (and open), main's whole list; otherwise only the machines you follow panes of
+  // (main keeps those connected and their entries current; the rest would be a frozen list).
   const listing = look && open
   const peerMachines = useMemo(() => {
-    const out: { key: string; label: string; m?: MachineView }[] = (listing ? machines : []).map(
-      (m) => ({ key: m.key, label: m.label, m }),
-    )
+    const out: { key: string; label: string; m?: MachineView }[] = machines
+      .filter((m) => listing || followed.has(m.key))
+      .map((m) => ({ key: m.key, label: m.label, m }))
     for (const s of Object.values(sessions))
       if (s.peer && !out.some((x) => x.key === s.peer!.key))
         out.push({ key: s.peer.key, label: s.peer.machine })
     return out
-  }, [machines, sessions, listing])
+  }, [machines, sessions, listing, followed])
 
   // Looking for the other minmux costs a background process probing the tailnet: only once
   // asked for, and while the section is open (not on every scroll past it).
@@ -652,7 +652,7 @@ function PeerMachine({
             </div>
           ))}
           {orphans.map(([pane, sid]) => (
-            <OrphanRow key={pane} sessionId={sid} />
+            <OrphanRow key={pane} sessionId={sid} machine={label} />
           ))}
           {extra.map((t) => renderTab(t, 16, (id) => followedIds.has(id)))}
           {live && total > followedListed && (
@@ -691,8 +691,9 @@ function PeerRow({
     const t = s.tabs.find((x) => x.id === s.activeTabId)
     return !!session && !s.activeView && t?.activeEntryId === session
   })
-  const st = STATUS[pane.status]
-  const Icon = pane.agent ? agentIcon(pane.agent) : Terminal
+  // (a newer minmux may report a status or agent this build doesn't know)
+  const st = STATUS[pane.status] ?? STATUS.idle
+  const Icon = (pane.agent && agentIcon(pane.agent)) || Terminal
   return (
     // The row's label is its own button; the × is its sibling (a button can't hold buttons).
     <div
@@ -761,22 +762,24 @@ function PeerRow({
 }
 
 /** A pane you follow that its machine doesn't list now: its tab here still works. */
-function OrphanRow({ sessionId }: { sessionId: string }) {
+function OrphanRow({ sessionId, machine }: { sessionId: string; machine: string }) {
   const title = useStore((s) => s.sessions[sessionId]?.title ?? "terminal")
   return (
-    <button
-      className="tree-row remote-row machine-pane"
-      style={{ paddingLeft: 48 }}
-      onClick={() => focusSession(sessionId)}
-    >
-      <span className="tree-icon">
-        <Terminal size={14} color="var(--dim)" />
-      </span>
-      <span className="tree-labels">
-        <span className="tree-primary">{title}</span>
-        <span className="tree-sub">not reachable now</span>
-      </span>
-    </button>
+    <div className="tree-row remote-row machine-pane" style={{ paddingLeft: 48 }}>
+      <button className="remote-open" onClick={() => focusSession(sessionId)}>
+        <span className="tree-icon">
+          <Terminal size={14} color="var(--dim)" />
+        </span>
+        <span className="tree-labels">
+          <span className="tree-primary">{title}</span>
+          <span className="tree-sub">not reachable now</span>
+        </span>
+      </button>
+      <RowClose
+        title={`Stop showing it here (it keeps running on ${machine})`}
+        onClose={() => closeSession(sessionId)}
+      />
+    </div>
   )
 }
 

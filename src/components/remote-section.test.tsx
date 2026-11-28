@@ -172,6 +172,10 @@ describe("Remote, the sidebar's last section", () => {
     expect(within(body()).getByText("gone")).toBeInTheDocument()
     fireEvent.click(within(body()).getByText("not reachable now"))
     expect(st().activeTabId).toBe(tab)
+    fireEvent.click(
+      within(body()).getByLabelText("Stop showing it here (it keeps running on gone)"),
+    )
+    expect(Object.values(st().sessions).some((x) => x.peer)).toBe(false)
   })
 
   it("Show all stays while panes are hidden, however many followed panes it no longer lists", () => {
@@ -207,6 +211,29 @@ describe("Remote, the sidebar's last section", () => {
     localStorage.setItem("minmux.sidebar.remoteOpen", "0")
     render(<Sidebar />)
     expect(document.querySelector(".remote-head .dot.amber")).not.toBeNull()
+  })
+
+  it("a machine you follow panes of stays listed, live, while not looking", () => {
+    localStorage.setItem("minmux.machines.open", "0")
+    st().openPeer({ key: "mini:7420", pane: "p1", machine: "mini" }, "refactor auth")
+    useMachines.getState().set([mini(), { key: "linux:7420", label: "linux", state: "new" }])
+    render(<Sidebar />)
+    expect(within(body()).getByText("Claude needs your permission")).toBeInTheDocument()
+    expect(within(body()).queryByText("not reachable now")).toBeNull()
+    expect(within(body()).queryByText("linux")).toBeNull() // not followed: not listed
+    expect(document.querySelector(".remote-head .dot.amber")).not.toBeNull()
+  })
+
+  it("a status or agent this build doesn't know shows plainly, never breaks the list", () => {
+    st().openPeer({ key: "mini:7420", pane: "p1", machine: "mini" }, "x")
+    const m = mini()
+    m.panes = {
+      ...m.panes!,
+      panes: [{ ...m.panes!.panes[0]!, status: "errored", agent: "gemini" } as never],
+    }
+    useMachines.getState().set([m])
+    render(<Sidebar />)
+    expect(within(body()).getByText("refactor auth")).toBeInTheDocument()
   })
 
   it("a hidden host keeps its open tabs listed, with nothing to start on it", () => {
