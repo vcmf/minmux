@@ -26,6 +26,7 @@ export interface RemoteSubAgent {
   tokens?: number // output tokens so far, when known
   since?: number // when the desktop first saw it (ms, the computer's clock)
   depth?: number // nested under another sub-agent (2+); absent: started by the lead itself
+  nth?: number // top-level: its place among the lead's sub-agents of its type, by start (0 first)
 }
 
 /** One terminal session, as listed to remote clients. */

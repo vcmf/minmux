@@ -23,6 +23,8 @@ export interface Outbox {
   /** Send when the agent's turn ends; false (nothing queued) when it won't fit with the rest. */
   queue: (pane: string, text: string, paste?: boolean) => boolean
   discard: (id: string) => void
+  /** A new message for this pane must queue behind others (some queued, or the pane held). */
+  mustQueue: (pane: string) => boolean
   /** Takes a pane's queued messages back out (their texts, oldest first). */
   takeQueued: (pane: string) => string[]
 }
@@ -127,5 +129,9 @@ export function useOutbox(
     },
     [update],
   )
-  return { out, enqueue, queue, discard, takeQueued }
+  const mustQueue = useCallback(
+    (pane: string) => held.current.has(pane) || queuedFor(ref.current, pane).length > 0,
+    [],
+  )
+  return { out, enqueue, queue, discard, takeQueued, mustQueue }
 }

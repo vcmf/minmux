@@ -104,7 +104,7 @@ describe("turn state", () => {
     expect(agentElapsed(call({ done: 3000, stopped: true }), undefined, "stopped", 9000)).toBe(2000)
   })
 
-  it("matches top-level sub-agents to this turn's calls by type, in order; counts live ones", () => {
+  it("pairs each top-level sub-agent with the nth call of its type; counts live ones", () => {
     const items: ChatItem[] = [
       call({ id: "old", at: 1 }),
       { id: "u", kind: "user", text: "go", at: 10 },
@@ -117,7 +117,12 @@ describe("turn state", () => {
       status: "working",
       ...over,
     })
-    const agents = [sub("n", "Explore", { depth: 2 }), sub("x", "Explore"), sub("y", "Explore")]
+    // Listed running-first (y before x), paired by start order all the same.
+    const agents = [
+      sub("n", "Explore", { depth: 2 }),
+      sub("y", "Explore", { nth: 1 }),
+      sub("x", "Explore", { nth: 0 }),
+    ]
     const m = matchAgents(agents, items)
     expect(Object.fromEntries(Object.entries(m.callOf).map(([k, v]) => [k, v.id]))).toEqual({
       x: "c1",
@@ -125,6 +130,50 @@ describe("turn state", () => {
     })
     expect(m.subOf.c1!.id).toBe("x")
     const pane = { working: true, agents: [...agents, sub("z", "plan", { status: "done" })] }
-    expect(liveAgents(pane as RemotePane, items).map((a) => a.id)).toEqual(["n", "x", "y"])
+    expect(liveAgents(pane as RemotePane, items).map((a) => a.id)).toEqual(["n", "y", "x"])
+  })
+
+  it("three of a type where the first finished first: each keeps its own status", () => {
+    const items: ChatItem[] = [
+      { id: "u", kind: "user", text: "go" },
+      ...[0, 1, 2].map((i) =>
+        call({ id: `c${i}`, agent: { type: "Explore", description: `${i}` } }),
+      ),
+    ]
+    // The desktop lists the running ones first: E1, E2, then E0 (done).
+    const agents: RemoteSubAgent[] = [
+      { id: "e1", type: "Explore", status: "working", nth: 1 },
+      { id: "e2", type: "Explore", status: "working", nth: 2 },
+      { id: "e0", type: "Explore", status: "done", nth: 0 },
+    ]
+    const m = matchAgents(agents, items)
+    expect(agentState(items[1] as Tool, m.subOf.c0, items, true)).toBe("done")
+    expect(agentState(items[2] as Tool, m.subOf.c1, items, true)).toBe("running")
+    expect(agentState(items[3] as Tool, m.subOf.c2, items, true)).toBe("running")
+    expect(liveAgents({ working: true, agents } as RemotePane, items)).toHaveLength(2)
+  })
+
+  it("15 calls, the list capped with the one running first: it pairs with the 15th call", () => {
+    const items: ChatItem[] = [
+      { id: "u", kind: "user", text: "go" },
+      ...Array.from({ length: 15 }, (_, i) =>
+        call({ id: `c${i}`, result: i < 14 ? "ok" : undefined }),
+      ),
+    ]
+    const agents: RemoteSubAgent[] = [
+      { id: "run", type: "Explore", status: "working", nth: 14 },
+      ...Array.from({ length: 11 }, (_, i) => ({
+        id: `d${i}`,
+        type: "Explore",
+        status: "done" as const,
+        nth: i,
+      })),
+    ]
+    const m = matchAgents(agents, items)
+    expect(m.callOf.run!.id).toBe("c14")
+    expect(m.callOf.d0!.id).toBe("c0")
+    expect(liveAgents({ working: true, agents } as RemotePane, items).map((a) => a.id)).toEqual([
+      "run",
+    ])
   })
 })

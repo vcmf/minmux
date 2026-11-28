@@ -956,8 +956,9 @@ describe("remote host server", () => {
     expect(fs.readFileSync(saved).equals(png)).toBe(true)
     // Past the cap mid-stream (no length said): cut off, and the server goes on.
     const big = Buffer.concat([png, Buffer.alloc(10 * 1024 * 1024 + 1)])
-    const cut = await up(img, big).catch(() => ({ status: 0 }))
-    expect([0, 413]).toContain(cut.status)
+    const cut = await up(img, big)
+    expect(cut.status).toBe(413) // drained: the page hears "too big", not a dropped connection
+    expect(JSON.parse(cut.body)).toEqual({ error: "too-big" })
     expect((await up(img)).status).toBe(200)
     table.setPermission(table.list()[0]!.id, "view")
     expect((await up(img)).status).toBe(403)

@@ -49,6 +49,9 @@ export interface PaneViewProps {
 
 const AGENT: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" }
 
+const STOP_WAIT_MS = 10_000 // no answer to a stop by then: it may not have gone
+const STOP_SKEW_MS = 30_000 // the computer's clock against this one's, for its interrupt line
+
 const STOP_REFUSED: Record<InterruptRefusal, string> = {
   "not-allowed": "This device can only view. Change it in minmux's Settings.",
   "no-pane": "That pane is gone.",
@@ -88,7 +91,11 @@ export function PaneView({
   // A stop from here: pressing (asked main), then stopped once main says the keys went (it ends
   // the turn then). `afterSeq`: the newest item's place then (the transcript's own divider for
   // this stop comes after it).
-  const [stop, setStop] = useState<{ phase: "pressing" | "stopped"; afterSeq: number } | null>(null)
+  const [stop, setStop] = useState<{
+    phase: "pressing" | "stopped"
+    afterSeq: number
+    at: number // when it was pressed (this page's clock)
+  } | null>(null)
   const stopped = stop?.phase === "stopped"
   const stopRef = useRef(stop)
   stopRef.current = stop
@@ -125,6 +132,26 @@ export function PaneView({
     [subscribe, pane.id],
   )
 
+  // No answer to a stop (the link dropped, or it's slow): say so rather than "Pressing" forever.
+  const pressing = stop?.phase === "pressing"
+  useEffect(() => {
+    if (!pressing) return
+    const t = setTimeout(() => {
+      setStop((st) => (st?.phase === "pressing" ? null : st))
+      setStopNote("Esc may not have been sent.")
+    }, STOP_WAIT_MS)
+    return () => clearTimeout(t)
+  }, [pressing])
+  const link = useRef({ online, epoch })
+  useEffect(() => {
+    if (link.current.online === online && link.current.epoch === epoch) return
+    link.current = { online, epoch }
+    if (stopRef.current?.phase === "pressing") {
+      setStop(null)
+      setStopNote("Esc may not have been sent.")
+    }
+  }, [online, epoch])
+
   // A new turn (from the computer, or your next message): the stop is behind us.
   const wasWorking = useRef(!!pane.working)
   useEffect(() => {
@@ -151,10 +178,40 @@ export function PaneView({
   const items = chat.items
   const running = liveAgents(pane, items)
   const matched = matchAgents(pane.agents, items)
-  const now = useNow(working || running.length > 0)
-  // One divider per stop: ours until the transcript's own line for it comes.
+  const paneWorking = !!pane.working
+  // The conversation's rows, built again only when it or what they show changes (not per tick:
+  // the clocks live in the rows that show time).
+  const itemViews = useMemo(
+    () =>
+      items.map((it, i) =>
+        it.kind === "tool" && it.agent ? (
+          <AgentCall
+            key={it.id}
+            item={it}
+            sub={matched.subOf[it.id]}
+            state={agentState(it, matched.subOf[it.id], items, paneWorking)}
+            color={pane.color}
+          />
+        ) : it.kind === "interrupted" ? (
+          <Interrupted
+            key={it.id}
+            ask={i === items.length - 1 && !paneWorking ? agentName : undefined}
+          />
+        ) : (
+          <Item key={it.id} item={it} />
+        ),
+      ),
+    [items, matched, paneWorking, pane.color, agentName],
+  )
+  // One divider per stop: ours until the transcript's own line for it comes (by its time, which
+  // survives a feed that started over; by its place when it has none).
   const localDivider =
-    stopped && !items.some((i) => i.kind === "interrupted" && (i.seq ?? -1) > stop.afterSeq)
+    stopped &&
+    !items.some(
+      (i) =>
+        i.kind === "interrupted" &&
+        (i.at !== undefined ? i.at >= stop.at - STOP_SKEW_MS : (i.seq ?? -1) > stop.afterSeq),
+    )
   const canStop = permission !== "view" && online && pane.kind === "agent" && (working || asking)
   const canAttach = permission !== "view" && pane.started && pane.kind !== "ssh"
 
@@ -168,7 +225,8 @@ export function PaneView({
     const body = draft.trim()
     const text = [body, ...images.map((i) => quotePath(i.path))].filter(Boolean).join(" ")
     if (!text || !canSend) return
-    if (pane.working) {
+    // Behind what's already queued (or held after a mid-turn refusal): never ahead of it.
+    if (pane.working || outbox.mustQueue(pane.id)) {
       if (!outbox.queue(pane.id, text, pane.paste)) {
         setStopNote("Too long to queue with the others: send it after this turn.")
         return // the text stays in the box
@@ -194,7 +252,7 @@ export function PaneView({
     setStopNote("")
     setNotice("")
     if (send({ t: "interrupt", pane: pane.id }))
-      setStop({ phase: "pressing", afterSeq: items[items.length - 1]?.seq ?? -1 })
+      setStop({ phase: "pressing", afterSeq: items[items.length - 1]?.seq ?? -1, at: Date.now() })
     else setStopNote(STOP_REFUSED.error)
   }
 
@@ -313,29 +371,7 @@ export function PaneView({
               This agent's conversation couldn't be read. Its Terminal view still works.
             </p>
           )}
-          {items.map((it, i) =>
-            it.kind === "tool" && it.agent ? (
-              <AgentCall
-                key={it.id}
-                item={it}
-                state={agentState(it, matched.subOf[it.id], items, !!pane.working)}
-                ran={agentElapsed(
-                  it,
-                  matched.subOf[it.id],
-                  agentState(it, matched.subOf[it.id], items, !!pane.working),
-                  now,
-                )}
-                color={pane.color}
-              />
-            ) : it.kind === "interrupted" ? (
-              <Interrupted
-                key={it.id}
-                ask={i === items.length - 1 && !pane.working ? agentName : undefined}
-              />
-            ) : (
-              <Item key={it.id} item={it} />
-            ),
-          )}
+          {itemViews}
           {localDivider && <Interrupted ask={agentName} />}
           {out
             .filter((o) => o.pane === pane.id && (o.state === "sending" || o.state === "failed"))
@@ -407,7 +443,6 @@ export function PaneView({
           pane={pane}
           lead={stopped ? "waiting for you" : undefined}
           items={items}
-          now={now}
           open={agentsOpen}
           toggle={() => setAgentsOpen((v) => !v)}
           agentName={agentName}
@@ -660,7 +695,6 @@ function Sheet({
 function AgentsBar({
   pane,
   items,
-  now,
   open,
   toggle,
   agentName,
@@ -669,11 +703,11 @@ function AgentsBar({
   pane: RemotePane
   lead?: string // what the lead does when it isn't working (stopped: "waiting for you")
   items: ChatItem[]
-  now: number
   open: boolean
   toggle: () => void
   agentName: string
 }) {
+  const now = useNow(true) // shown only while something runs: its times tick, not the page's
   const running = liveAgents(pane, items)
   const start = turnStart(items)
   const tool = leadTool(items)
@@ -788,16 +822,18 @@ function SubAgentRow({
 /** A sub-agent call in the conversation: its type and task, running or how it ended. */
 function AgentCall({
   item,
+  sub,
   state,
-  ran,
   color,
 }: {
   item: Extract<ChatItem, { kind: "tool" }>
+  sub?: RemoteSubAgent
   state: CallState
-  ran?: number
   color?: string
 }) {
   const [open, setOpen] = useState(false)
+  const now = useNow(state === "running" || state === "background")
+  const ran = agentElapsed(item, sub, state, now)
   const time = ran === undefined ? "" : formatElapsed(ran)
   const label =
     state === "stopped"

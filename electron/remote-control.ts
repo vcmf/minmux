@@ -17,6 +17,7 @@ import { ASSUMED_TURN_MS, TurnTracker } from "./remote/turns"
 import { WaitTracker } from "./remote/waits"
 import { interruptRefusal, pressInterrupt } from "./remote/interrupts"
 import { wslUploads } from "./remote/uploads"
+import { assumesStop } from "./agents/interrupt"
 import { DeviceTable, PENDING_MS, type SetPinResult } from "./remote/devices"
 import { RemoteHost, type Decision, type HostProc } from "./remote/host-client"
 import { createApprovals, type ApprovalRequest } from "./remote/approvals"
@@ -229,7 +230,9 @@ export function setupRemoteControl(deps: RemoteControlDeps) {
         {
           write: (p, data) => deps.writePty?.(p, data) ?? false,
           typed: (p, data) => localKeys(p, data),
+          // Codex and OpenCode end the turn themselves (a hook); the phone says "Esc sent".
           stopped: (p) => {
+            if (!assumesStop(agent)) return false
             const ended = turns.interrupted(p)
             askingChanged()
             return ended

@@ -202,6 +202,21 @@ describe("PaneView", () => {
     expect(all[1]).toMatchObject({ text: "next" })
   })
 
+  it("a new message never jumps the queue, even when the pane looks free", () => {
+    const { sent, push } = setup() // the pane list says free (it's stale)
+    const box = screen.getByLabelText("Message")
+    fireEvent.change(box, { target: { value: "first" } })
+    fireEvent.click(screen.getByLabelText("Send"))
+    push({ t: "ack", id: sent[sent.length - 1]!.id as string, ok: false, reason: "working" })
+    fireEvent.change(box, { target: { value: "second" } })
+    fireEvent.click(screen.getByLabelText("Send"))
+    expect(sent.filter((m) => m.t === "send")).toHaveLength(1) // queued behind, not sent
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      expect.stringContaining("first"),
+      expect.stringContaining("second"),
+    ])
+  })
+
   it("a message too long to queue with the others stays in the box, with a note", () => {
     setup({ pane: pane({ working: true, status: "working" }) })
     const box = screen.getByLabelText("Message") as HTMLTextAreaElement
@@ -239,8 +254,9 @@ describe("PaneView", () => {
             tool: "Read",
             tokens: 79_900,
             since: now - 65_000,
+            nth: 0,
           },
-          { id: "b", type: "plan", status: "done", since: now - 30_000 },
+          { id: "b", type: "plan", status: "done", since: now - 30_000, nth: 0 },
         ],
       }),
     })
@@ -364,8 +380,8 @@ describe("PaneView", () => {
 
   it("stop with sub-agents running: they keep running, the bar stays, and you can send", () => {
     const agents = [
-      { id: "a", type: "Explore", status: "working" as const },
-      { id: "b", type: "plan", status: "working" as const },
+      { id: "a", type: "Explore", status: "working" as const, nth: 0 },
+      { id: "b", type: "plan", status: "working" as const, nth: 0 },
     ]
     const { push, sent, rerender, r } = setup({
       pane: pane({ working: true, status: "working", agents }),
@@ -401,6 +417,53 @@ describe("PaneView", () => {
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "stop the agents" } })
     fireEvent.click(screen.getByLabelText("Send"))
     expect(sent[sent.length - 1]).toMatchObject({ t: "send", text: "stop the agents" })
+  })
+
+  it("stop with no answer: 'Esc may not have been sent' after a while, or on a reconnect", () => {
+    vi.useFakeTimers()
+    const { rerender } = setup({ pane: pane({ working: true, status: "working" }) })
+    const press = () => {
+      fireEvent.click(screen.getByLabelText("More actions"))
+      fireEvent.click(screen.getByText("Stop Claude"))
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Claude" }),
+      )
+    }
+    press()
+    expect(screen.getByText("Pressing Esc…")).toBeInTheDocument()
+    act(() => void vi.advanceTimersByTime(10_000))
+    expect(screen.queryByText("Pressing Esc…")).toBeNull()
+    expect(screen.getByText("Esc may not have been sent.")).toBeInTheDocument()
+    press()
+    rerender({ epoch: 2 }) // a reconnect: the answer won't come
+    expect(screen.queryByText("Pressing Esc…")).toBeNull()
+    expect(screen.getByText("Esc may not have been sent.")).toBeInTheDocument()
+    vi.useRealTimers()
+  })
+
+  it("stop's divider: an old interrupt line (empty chat before) doesn't hide it; its own does", () => {
+    const { push } = setup({ pane: pane({ working: true, status: "working" }) })
+    fireEvent.click(screen.getByLabelText("More actions"))
+    fireEvent.click(screen.getByText("Stop Claude"))
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Claude" }))
+    push({ t: "interrupted", pane: "p", ok: true, ended: true })
+    // The feed (re)starts after the stop: an hour-old interrupt line, seq restarting at 1.
+    const old = Date.now() - 3600_000
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [{ id: "o", kind: "interrupted", seq: 1, at: old }],
+    })
+    expect(screen.getAllByText("Interrupted")).toHaveLength(2)
+    expect(screen.getByText("What should Claude do instead?")).toBeInTheDocument() // ours
+    push({
+      t: "chat",
+      pane: "p",
+      items: [{ id: "n", kind: "interrupted", seq: 2, at: Date.now() }],
+    })
+    expect(screen.getAllByText("Interrupted")).toHaveLength(2) // the old one and this stop's own
+    expect(screen.queryByText("What should Claude do instead?")).toBeNull() // ours is gone
   })
 
   it("stop refused: says why; view-only devices get no actions", () => {

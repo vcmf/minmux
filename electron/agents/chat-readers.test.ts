@@ -9,6 +9,7 @@ import { ChatLog, FIRST_READ_MAX, JsonlChat, MAX_ITEMS } from "./chat-log"
 import { claudeChat, toolSummary } from "./claude-chat"
 import { codexChat } from "./codex-chat"
 import { OpenCodeChat, opencodeItem } from "./opencode-chat"
+import { subagentCall } from "./subagent-call"
 
 const tmp = (name: string) => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "chat-")), name)
 const line = (o: unknown) => JSON.stringify(o) + "\n"
@@ -201,6 +202,7 @@ describe("Claude transcript", () => {
     })
     expect(items[2]).not.toHaveProperty("done")
     expect(items[1]).not.toHaveProperty("stopped")
+    expect(subagentCall({ description: "d".repeat(500) }).description).toHaveLength(200)
     // An interrupt cut the other short: its reader says so (the phone reads the flag).
     fs.appendFileSync(
       f,

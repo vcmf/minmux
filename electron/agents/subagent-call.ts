@@ -12,7 +12,7 @@ export const OPENCODE_SUBAGENT_TOOLS = new Set(["task"])
 export function subagentCall(input: unknown, type = "agent"): ChatAgentCall {
   const o = (input ?? {}) as Record<string, unknown>
   const s = (v: unknown) => (typeof v === "string" ? v.trim() : "")
-  const description = s(o.description) || s(o.prompt).split("\n")[0]!.slice(0, 200)
+  const description = (s(o.description) || s(o.prompt).split("\n")[0]!).slice(0, 200)
   return {
     type: s(o.subagent_type) || type,
     description,

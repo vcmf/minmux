@@ -73,6 +73,15 @@ export function remoteSubAgents(
   seen?: FirstSeen,
 ): RemoteSubAgent[] {
   const all = subAgents(graph, lead)
+  // Each top-level one's place among its type, in start order (the list below is reordered).
+  const seenType = new Map<string, number>()
+  const nth = new Map<string, number>()
+  for (const { node, depth } of all)
+    if (depth === 1) {
+      const k = seenType.get(node.agentType) ?? 0
+      nth.set(node.id, k)
+      seenType.set(node.agentType, k + 1)
+    }
   const running = all.filter(({ node }) => node.status !== "done" && node.status !== "idle")
   const done = all.filter(({ node }) => node.status === "done" || node.status === "idle")
   return [...running, ...done].slice(0, SUB_AGENTS_MAX).map(({ node: n, depth }) => {
@@ -82,6 +91,7 @@ export function remoteSubAgents(
       status: n.status === "done" || n.status === "idle" ? "done" : n.status,
     }
     if (depth > 1) a.depth = depth
+    else a.nth = nth.get(n.id)
     if (n.currentTool && a.status !== "done") a.tool = n.currentTool
     if (n.tokens?.output) a.tokens = n.tokens.output
     if (seen) a.since = seen.get(n.id)

@@ -38,6 +38,7 @@ describe("pressInterrupt", () => {
     const o = deps()
     await pressInterrupt(o.d, "p", "opencode")
     expect(o.writes).toEqual(["\x1b", "\x1b"])
+    expect(o.d.typed).toHaveBeenCalledTimes(1) // one interrupt: one key for the wait tracker
     const dead = deps(false)
     expect(await pressInterrupt(dead.d, "p", "claude")).toEqual({ ok: false, ended: false })
     expect(dead.d.typed).not.toHaveBeenCalled()

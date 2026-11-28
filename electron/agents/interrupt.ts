@@ -12,3 +12,7 @@ const KEYS: Record<AgentKind, string[]> = {
 
 /** The writes that stop this agent's turn, each its own keystroke. */
 export const interruptKeys = (agent: AgentKind | undefined): string[] => KEYS[agent ?? "claude"]
+
+/** Claude fires no hook on Esc, so its stop is assumed; Codex (Interrupt) and OpenCode (idle) say. */
+export const assumesStop = (agent: AgentKind | undefined): boolean =>
+  (agent ?? "claude") === "claude"

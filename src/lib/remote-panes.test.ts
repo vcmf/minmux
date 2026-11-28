@@ -251,5 +251,9 @@ describe("many sub-agents", () => {
       ["run", undefined],
       ["kid", 2],
     ])
+    // Its place among its type by start survives the reordering and the cap: the 15th.
+    expect(list[0]!.nth).toBe(14)
+    expect(list[1]!.nth).toBeUndefined() // nested: not paired with the lead's calls
+    expect(list[2]).toMatchObject({ id: "d0", nth: 0 })
   })
 })

@@ -90,8 +90,25 @@ export function agentElapsed(
   return end === undefined || call?.at === undefined ? undefined : Math.max(0, end - call.at)
 }
 
-/** Each top-level sub-agent paired with its call in this turn's transcript, by type in order. */
+let lastMatch: {
+  agents: RemoteSubAgent[] | undefined
+  items: ChatItem[]
+  out: ReturnType<typeof pairAgents>
+} | null = null
+
+/** Each top-level sub-agent paired with its call in this turn: the nth of its type, by start. */
 export function matchAgents(
+  agents: RemoteSubAgent[] | undefined,
+  items: ChatItem[],
+): { callOf: Record<string, Tool>; subOf: Record<string, RemoteSubAgent> } {
+  // The same lists as last time (each render asks a few times): the same answer.
+  if (lastMatch && lastMatch.agents === agents && lastMatch.items === items) return lastMatch.out
+  const out = pairAgents(agents, items)
+  lastMatch = { agents, items, out }
+  return out
+}
+
+function pairAgents(
   agents: RemoteSubAgent[] | undefined,
   items: ChatItem[],
 ): { callOf: Record<string, Tool>; subOf: Record<string, RemoteSubAgent> } {
@@ -100,9 +117,11 @@ export function matchAgents(
     .filter((i): i is Tool => i.kind === "tool" && !!i.agent)
   const callOf: Record<string, Tool> = {}
   const subOf: Record<string, RemoteSubAgent> = {}
+  const byType = new Map<string, Tool[]>()
+  for (const c of calls) byType.set(c.agent!.type, [...(byType.get(c.agent!.type) ?? []), c])
   for (const a of agents ?? []) {
-    if (a.depth !== undefined && a.depth > 1) continue
-    const c = calls.find((x) => !subOf[x.id] && x.agent!.type === a.type)
+    if ((a.depth !== undefined && a.depth > 1) || a.nth === undefined) continue
+    const c = byType.get(a.type)?.[a.nth]
     if (!c) continue
     subOf[c.id] = a
     callOf[a.id] = c

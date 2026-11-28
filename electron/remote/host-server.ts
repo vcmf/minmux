@@ -63,6 +63,7 @@ export interface HostServerDeps {
     chatPoll?: number
     feedIdle?: number
     termBehind?: number
+    sweep?: number
   }
 }
 
@@ -259,6 +260,12 @@ export function createHostServer(d: HostServerDeps) {
   }
 
   const uploading = new Set<string>() // devices with an upload in flight
+  // Week-old uploads go: now (a new config) and hourly while it runs (async, a few stats).
+  const sweep = () => {
+    if (config?.uploadDir) void sweepUploads(path.dirname(config.uploadDir), config.uploadDir)
+  }
+  const sweepTimer = setInterval(sweep, d.timing?.sweep ?? 3600_000)
+  sweepTimer.unref?.()
 
   function readBody(req: http.IncomingMessage, max = 4096): Promise<string | null> {
     return new Promise((resolve) => {
@@ -1050,7 +1057,7 @@ export function createHostServer(d: HostServerDeps) {
       case "config":
         config = m.config
         // Earlier runs' attached images, once they're a week old.
-        if (config.uploadDir) void sweepUploads(path.dirname(config.uploadDir), config.uploadDir)
+        if (config.uploadDir) sweep()
         post({ t: "status", status: { state: "starting" } })
         void refresh()
         break
@@ -1123,6 +1130,7 @@ export function createHostServer(d: HostServerDeps) {
 
   /** Stops everything (tests; the worker just exits). */
   function stop() {
+    clearInterval(sweepTimer)
     for (const pane of [...feeds.keys()]) closeFeed(pane)
     for (const f of termFeeds.values()) {
       if (f.timer) clearTimeout(f.timer)

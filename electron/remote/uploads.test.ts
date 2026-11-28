@@ -60,8 +60,13 @@ describe("uploads", () => {
     const old = (Date.now() - KEEP_RUNS_MS - 1000) / 1000
     fs.utimesSync(path.join(root, "old"), old, old)
     fs.utimesSync(path.join(root, "this"), old, old)
+    // This run's folder stays, but its week-old files go.
+    fs.writeFileSync(path.join(root, "this", "old.png"), "x")
+    fs.writeFileSync(path.join(root, "this", "new.png"), "x")
+    fs.utimesSync(path.join(root, "this", "old.png"), old, old)
     await sweepUploads(root, path.join(root, "this"))
     expect(fs.readdirSync(root).sort()).toEqual(["new", "this"])
+    expect(fs.readdirSync(path.join(root, "this"))).toEqual(["new.png"])
     await sweepUploads(path.join(root, "missing"), "")
   })
 })

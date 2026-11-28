@@ -486,8 +486,9 @@ matrix, apart from the renderer's reducer and its known flaw. Main feeds it ever
   renderer stamps when it first saw each one, only while a device is connected). Elapsed times
   prefer the call's transcript time; the "main" row's current tool is the turn's last call
   without a result. Running sub-agents are listed first (12 at most). A row and its list entry
-  share one state: a top-level sub-agent is paired with its call (by type, in order); the
-  graph says whether it still runs, the transcript whether an interrupt stopped it. A finished
+  share one state: a top-level sub-agent is paired with its call (the nth call of its type, n
+  its place by start, sent with it); the graph says whether it still runs, the transcript
+  whether its own call was cut short. A finished
   one shows a duration only when the transcript has its end.
 - **Queued messages.** Mid-turn, Send stays on ("Queue a message"): the message waits in the
   phone's outbox, editable, and goes when the pane list says the turn is over. Several queued
@@ -498,9 +499,10 @@ matrix, apart from the renderer's reducer and its known flaw. Main feeds it ever
   devices and unlisted panes; main checks the device may send, an agent leads the pane and its
   turn is on (or a dialog is up), then presses its interrupt keys (`agents/interrupt.ts`: one
   Esc for Claude and Codex, Esc twice 150 ms apart for OpenCode, whose first Esc only arms).
-  They count as desktop keys for the wait tracker. Claude fires no hook on Esc, so once the
-  keys are written main takes the lead's turn as over in the turn tracker. Esc stops only the
-  lead: its sub-agents and background agents run on (the user asks the lead to stop them), and
+  They count as one desktop key for the wait tracker. Claude fires no hook on Esc, so once the
+  key is written main takes the lead's turn as over in the turn tracker. Codex (its Interrupt
+  hook) and OpenCode (idle) end theirs themselves, and the phone says "Esc sent" till then.
+  Esc stops only the lead: its sub-agents and background agents run on (the user asks the lead to stop them), and
   the pane takes a message meanwhile, as Claude Code's live prompt does ("Waiting for N
   background agents"); the next turn counts sub-agents again as usual. A pane the tracker
   doesn't know stays unknown, and the answer says no turn was ended (the phone then only says

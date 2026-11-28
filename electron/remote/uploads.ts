@@ -60,7 +60,10 @@ export async function saveUpload(
       if (settled) return
       settled = true
       body.unpipe(out)
-      body.destroy() // past the cap: no reading on (the page checks the size before sending)
+      // Drain the rest unwritten, so the answer (413) reaches the page; a body far past the cap
+      // is cut off instead.
+      if (reason === "error") body.destroy()
+      else body.resume()
       // Removed once closed: a stream still opening would bring the file back.
       out.once("close", () => void fs.promises.rm(part, { force: true }).catch(() => {}))
       out.destroy()
@@ -68,6 +71,7 @@ export async function saveUpload(
     }
     body.on("data", (c: Buffer) => {
       size += c.length
+      if (settled) return void (size > max * 2 && body.destroy())
       if (size > max) return fail("too-big")
       if (head.length < 16) head = Buffer.concat([head, c]).subarray(0, 16)
     })
@@ -89,14 +93,17 @@ export async function saveUpload(
   })
 }
 
-/** Removes earlier runs' folders older than KEEP_RUNS_MS (best-effort, never throws). */
+/** Removes uploads older than KEEP_RUNS_MS: earlier runs' folders, and files in this run's. */
 export async function sweepUploads(root: string, keep: string, now = Date.now()): Promise<void> {
+  const old = async (p: string) => now - (await fs.promises.stat(p)).mtimeMs > KEEP_RUNS_MS
   try {
     for (const e of await fs.promises.readdir(root, { withFileTypes: true })) {
       const p = path.join(root, e.name)
-      if (!e.isDirectory() || p === keep) continue
-      const st = await fs.promises.stat(p)
-      if (now - st.mtimeMs > KEEP_RUNS_MS) await fs.promises.rm(p, { recursive: true, force: true })
+      if (!e.isDirectory()) continue
+      if (p === keep) {
+        for (const f of await fs.promises.readdir(p))
+          if (await old(path.join(p, f))) await fs.promises.rm(path.join(p, f), { force: true })
+      } else if (await old(p)) await fs.promises.rm(p, { recursive: true, force: true })
     }
   } catch {
     // no folder yet, or one we can't read: nothing to sweep

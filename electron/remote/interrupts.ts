@@ -24,7 +24,7 @@ export function interruptRefusal(p: {
 
 export interface InterruptDeps {
   write: (pane: string, data: string) => boolean // false: no live PTY
-  typed: (pane: string, data: string) => void // counts as the desktop's keys (closes dialogs)
+  typed: (pane: string, data: string) => void // one desktop key for the wait tracker (the first)
   stopped: (pane: string) => boolean // the keys went: end the turn (false: none known to end)
   delay?: (ms: number) => Promise<void>
 }
@@ -41,7 +41,8 @@ export async function pressInterrupt(
   for (let i = 0; i < keys.length; i++) {
     if (i > 0) await (d.delay ?? wait)(KEY_GAP_MS)
     if (!d.write(pane, keys[i]!)) return { ok: false, ended: false }
-    d.typed(pane, keys[i]!)
+    // One interrupt is one key to the wait tracker: OpenCode's second Esc closes nothing more.
+    if (i === 0) d.typed(pane, keys[i]!)
   }
   return { ok: true, ended: d.stopped(pane) }
 }
