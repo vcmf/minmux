@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest"
 import { makeLeaf } from "./pane-tree"
-import { fitsTab, isPeerTab, LOCAL, sessionOrigin, shellOrigin, tabOrigin } from "./origin"
+import {
+  fitsTab,
+  focusOrigin,
+  isPeerTab,
+  LOCAL,
+  sessionOrigin,
+  shellOrigin,
+  tabOrigin,
+} from "./origin"
 import type { Session, Tab } from "../types"
 
 const s = (id: string, over: Partial<Session> = {}): Session => ({
@@ -47,5 +55,30 @@ describe("origin", () => {
     expect(fitsTab("p", tab("A", "l"), sessions)).toBe(false)
     expect(fitsTab("h", tab("A", "h"), sessions)).toBe(true)
     expect(fitsTab("obj:f1", tab("A", "p"), sessions)).toBe(true)
+  })
+})
+
+describe("origin — tabs saved before one machine per tab", () => {
+  const mixed: Tab = {
+    id: "M",
+    title: "",
+    root: {
+      type: "split",
+      id: "s",
+      direction: "row",
+      children: [makeLeaf("p1", "h"), makeLeaf("p2", "l")],
+    },
+    activeEntryId: "l",
+    activeSessionId: "l",
+  }
+  it("a new terminal goes with the focused terminal's machine, not the first one's", () => {
+    expect(tabOrigin(mixed, sessions)).toBe("ssh:prod")
+    expect(focusOrigin(mixed, sessions)).toBe(LOCAL)
+  })
+  it("its own panes rearrange freely; a terminal of either machine may join it", () => {
+    expect(fitsTab("l", mixed, sessions)).toBe(true)
+    const other = s("l2")
+    expect(fitsTab("l2", mixed, { ...sessions, l2: other })).toBe(true)
+    expect(fitsTab("p", mixed, sessions)).toBe(false)
   })
 })

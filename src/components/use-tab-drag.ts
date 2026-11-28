@@ -6,7 +6,7 @@
 //    gap makes it a new group there.
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react"
 import { useStore } from "../store"
-import { TAB_DRAG_TYPE } from "../lib/tab-order"
+import { TAB_DRAG_TYPE, moveTo } from "../lib/tab-order"
 import { insertIndex } from "../lib/drop-zone"
 import { focusActiveEntry } from "./refocus-terminal"
 import { SURFACE_DRAG_TYPE, canDrop, type GroupDrop } from "../lib/group-move"
@@ -85,15 +85,16 @@ export function useTabDrag(axis: "x" | "y") {
       return axis === "x" ? { left: r.left, width: r.width } : { left: r.top, width: r.height }
     })
     const index = insertIndex(rects, axis === "x" ? e.clientX : e.clientY)
-    // Dropping right before / after the dragged session changes nothing: no line there.
-    const from = els.findIndex((el) => el.dataset.tabDrag === dragId.current)
-    // (index -1: there's nothing to do; its global place may not be next to it)
-    if (from >= 0 && (index === from || index === from + 1)) return { index: -1, offset: -1 }
+    const global = globalIndex(els, index)
+    // Dropping where it already is changes nothing: no line there (index -1: nothing to do).
+    const all = useStore.getState().tabs
+    if (dragId.current && moveTo(all, dragId.current, global) === all)
+      return { index: -1, offset: -1 }
     const box = list.getBoundingClientRect()
     const base = axis === "x" ? box.left - list.scrollLeft : box.top - list.scrollTop
     const last = rects[rects.length - 1]
     const edge = index < rects.length ? rects[index]!.left : last ? last.left + last.width : base
-    return { index: globalIndex(els, index), offset: edge - base }
+    return { index: global, offset: edge - base }
   }
 
   // Dragging near an edge of an overflowing list scrolls it, so every slot is reachable.
@@ -110,14 +111,13 @@ export function useTabDrag(axis: "x" | "y") {
   // The list may show the sessions in another order than the tab bar (the sidebar lists this
   // computer's first, then each machine's under Remote): a slot is placed by its neighbour's
   // place among all tabs, which is what a reorder and a new group take.
+  // A slot means "right after the one above it" (or before the first): in the sidebar the next
+  // row may be another section's tab, far away in the tab bar.
   const globalIndex = (els: HTMLElement[], index: number): number => {
     const all = useStore.getState().tabs
     const at = (el: HTMLElement | undefined) => all.findIndex((t) => t.id === el?.dataset.tabDrag)
-    if (index < els.length) {
-      const i = at(els[index])
-      return i < 0 ? all.length : i
-    }
-    const i = at(els[els.length - 1])
+    if (index === 0) return Math.max(0, at(els[0]))
+    const i = at(els[index - 1])
     return i < 0 ? all.length : i + 1
   }
 

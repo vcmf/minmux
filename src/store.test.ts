@@ -1680,13 +1680,14 @@ describe("store — folder entries", () => {
     expect(st()).toBe(s3)
   })
 
-  it("an ssh tab's WSL folder with no shell: the given shell, not the ssh one", () => {
+  it("an ssh tab's WSL folder with no shell: the given shell, not the ssh one (its own tab)", () => {
     const host = hostShellOption(testHost("prod"))
     useStore.setState({ shells: [shell, host] })
     st().newTab(host)
     st().openFolder("/home/u/p", { wsl: { distro: "Gone" } })
     st().newSurface(shell)
-    const s = st().sessions[tab().activeSessionId]!
+    expect(st().tabs).toHaveLength(2) // a local terminal never joins the ssh tab
+    const s = st().sessions[st().tabs[1]!.activeSessionId]!
     expect(s.remote).toBeUndefined()
     expect(s.command).toBe(shell.command)
   })
@@ -2089,6 +2090,19 @@ describe("store — one machine per tab", () => {
     st().splitActive("row")
     st().newSurface()
     expect(st().tabs).toBe(before)
+  })
+
+  it("a terminal for a folder focused in another machine's tab opens in a tab of its own", () => {
+    st().newTab(hostShellOption(testHost("prod")))
+    st().openFolder("/Users/me/proj")
+    st().newSurface()
+    expect(st().tabs).toHaveLength(2)
+    expect(st().sessions[activeTab().activeSessionId]!.remote).toBeUndefined()
+    st().openPeer(peer, "api")
+    st().openFolder("/Users/me/proj")
+    st().splitActive("row") // a folder focused in a peer tab: a local terminal, its own tab
+    expect(st().tabs).toHaveLength(4)
+    expect(st().sessions[activeTab().activeSessionId]!.peer).toBeUndefined()
   })
 
   it("a terminal can't be dropped into another machine's tab", () => {

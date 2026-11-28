@@ -2,7 +2,7 @@ import { create, type StateCreator } from "zustand"
 import { leavingView, withView, withoutView, type ViewKind } from "./lib/view-tabs"
 import { moveTo } from "./lib/tab-order"
 import { moveTerminal as moveTerminalPure, type GroupDrop } from "./lib/group-move"
-import { fitsTab, isPeerTab, sessionOrigin, shellOrigin, tabOrigin } from "./lib/origin"
+import { fitsTab, focusOrigin, sessionOrigin, shellOrigin } from "./lib/origin"
 import type { PeerRef, Session, ShellOption, SshHost, Tab } from "./types"
 import type { PrRef } from "./lib/pr-detail"
 import {
@@ -424,6 +424,16 @@ export const isSessionVisible = (sessionId: string): boolean =>
 // Split the active tab's active pane with a new session (shell + cwd + direction).
 // Shared by splitActive (inherit the active pane) and openFolderInSplit (agents board);
 // each caller resolves its own shell/cwd, this owns the pane-tree mechanics.
+/** A new terminal as a tab of its own, focused (one on another machine than the tab's: lib/origin). */
+function ownTab(state: AppState, session: Session): Partial<AppState> {
+  const fresh = makeTab(newId(), "", makeLeaf(newId(), session.id), session.id)
+  return {
+    sessions: { ...state.sessions, [session.id]: session },
+    tabs: [...state.tabs, fresh],
+    activeTabId: fresh.id,
+  }
+}
+
 function splitActivePane(
   state: AppState,
   opts: { shell: ShellOption; cwd?: string; direction: "row" | "column"; reopen?: ReopenCwd },
@@ -431,15 +441,8 @@ function splitActivePane(
   const tab = state.tabs.find((t) => t.id === state.activeTabId)
   if (!tab) return {}
   const session = makeSession(opts.shell, opts.cwd, opts.reopen)
-  // A terminal on another machine than this tab's: a tab of its own, never a split (lib/origin).
-  if (shellOrigin(opts.shell) !== tabOrigin(tab, state.sessions)) {
-    const fresh = makeTab(newId(), "", makeLeaf(newId(), session.id), session.id)
-    return {
-      sessions: { ...state.sessions, [session.id]: session },
-      tabs: [...state.tabs, fresh],
-      activeTabId: fresh.id,
-    }
-  }
+  // A terminal on another machine than the focused one's: a tab of its own, never a split.
+  if (shellOrigin(opts.shell) !== focusOrigin(tab, state.sessions)) return ownTab(state, session)
   // Beside the focused entry's pane.
   const root = splitNode(tab.root, tab.activeEntryId, opts.direction, session.id, newId(), newId())
   return {
@@ -1199,8 +1202,9 @@ export const useStore = create<AppState>()(
         // Inherit the source pane's shell + cwd (WSL → WSL), not the list's first entry.
         const src = state.sessions[tab.activeSessionId]
         // A focused folder: a terminal in that folder (newTerminalSource).
-        // Another minmux's tab: nothing to start there yet (no new pane on that machine).
-        if (isPeerTab(tab, state.sessions)) return {}
+        // Another minmux's pane focused: nothing starts on that machine yet (a focused folder in
+        // that tab still opens a local terminal, in a tab of its own).
+        if (state.sessions[tab.activeEntryId]?.peer) return {}
         const from = newTerminalSource(state, tab, fallback)
         if (!from) return {}
         const { shell, cwd } = from
@@ -1255,11 +1259,16 @@ export const useStore = create<AppState>()(
         const pane = findPane(tab.root, tab.activeEntryId) // the focused pane
         if (!pane) return {}
         const src = state.sessions[tab.activeSessionId]
-        if (isPeerTab(tab, state.sessions)) return {} // nothing to start on that machine yet
+        if (state.sessions[tab.activeEntryId]?.peer) return {} // nothing starts over there yet
         const from = newTerminalSource(state, tab, fallback) // in the focused folder, if any
         if (!from) return {}
         const { shell, cwd } = from
         const session = makeSession(shell, cwd, shell.remote ? reopenFor(src) : undefined)
+        // Another machine than the focused terminal's (a local folder in an ssh tab): its own tab.
+        if (shellOrigin(shell) !== focusOrigin(tab, state.sessions)) {
+          const next = ownTab(state, session)
+          return { ...next, ...hintFor(state, shell, next) }
+        }
         const root = addSurface(tab.root, pane.id, session.id)
         const next = {
           sessions: { ...state.sessions, [session.id]: session },
@@ -1295,7 +1304,7 @@ export const useStore = create<AppState>()(
         const sessions = { ...state.sessions, [session.id]: session }
         // Into the focused tab only when it's that machine's; else a tab of its own (lib/origin).
         const pane = active && findPane(active.root, active.activeEntryId)
-        if (active && pane && tabOrigin(active, state.sessions) === sessionOrigin(session)) {
+        if (active && pane && focusOrigin(active, state.sessions) === sessionOrigin(session)) {
           const root = addSurface(active.root, pane.id, session.id)
           return {
             sessions,

@@ -29,7 +29,7 @@ import { connectedHostIds, envTitle, hostColor, hostColorCss } from "../lib/ssh-
 import { hostMenuItems, sidebarHosts, visibleHosts, type HostActionId } from "../lib/ssh-host-list"
 import { runHostAction } from "../lib/ssh-host-actions"
 import { integrationOn } from "../lib/ssh-integration"
-import { allPanes, findPane } from "../lib/pane-tree"
+import { allEntryIds, allPanes, findPane } from "../lib/pane-tree"
 import { SURFACE_DRAG_TYPE } from "../lib/group-move"
 import { tabOrigin } from "../lib/origin"
 import { agentIcon } from "./agent-icon"
@@ -128,16 +128,25 @@ export function RemoteSection({
     return m
   }, [tabs, sessions])
   const shownHosts = useMemo(() => sidebarHosts(hosts, pinned, openIds), [hosts, pinned, openIds])
-  // A host with tabs open but gone from ~/.ssh/config still lists them (under its saved label).
+  // A host with tabs open still lists them when it's hidden (its own record) or gone from
+  // ~/.ssh/config (its saved label; nothing new can start on it then).
   const sshMachines = useMemo(() => {
-    const out = [...shownHosts]
+    const out: { host: SshHost; missing?: boolean }[] = shownHosts.map((host) => ({ host }))
     for (const s of Object.values(sessions)) {
       const r = s.remote
-      if (r && !s.peer && !out.some((h) => h.hostId === r.hostId))
-        out.push({ hostId: r.hostId, label: r.label, target: r.target, env: r.env })
+      if (!r || s.peer || out.some((x) => x.host.hostId === r.hostId)) continue
+      const known = hosts.find((h) => h.hostId === r.hostId)
+      out.push(
+        known
+          ? { host: known }
+          : {
+              host: { hostId: r.hostId, label: r.label, target: r.target, env: r.env },
+              missing: true,
+            },
+      )
     }
     return out
-  }, [shownHosts, sessions])
+  }, [shownHosts, sessions, hosts])
   const followed = useMemo(() => {
     const m = new Map<string, Map<string, string>>() // machine key → its pane → our session
     for (const s of Object.values(sessions))
@@ -236,11 +245,12 @@ export function RemoteSection({
         {open && (
           <>
             <UsingThis />
-            {sshMachines.map((h) => (
+            {sshMachines.map(({ host, missing }) => (
               <SshMachine
-                key={h.hostId}
-                host={h}
-                tabs={byOrigin.get(`ssh:${h.hostId}`) ?? []}
+                key={host.hostId}
+                host={host}
+                missing={missing}
+                tabs={byOrigin.get(`ssh:${host.hostId}`) ?? []}
                 renderTab={renderTab}
               />
             ))}
@@ -251,6 +261,12 @@ export function RemoteSection({
                 label={x.label}
                 m={x.m}
                 followed={followed.get(x.key) ?? new Map()}
+                // Its tabs here holding more than its panes (a folder opened beside one, a tab
+                // saved before one machine per tab): listed as Sessions lists a tab.
+                extra={(byOrigin.get(`peer:${x.key}`) ?? []).filter((t) =>
+                  allEntryIds(t.root).some((id) => !sessions[id]?.peer),
+                )}
+                renderTab={renderTab}
               />
             ))}
             <RemoteEmpty
@@ -323,10 +339,12 @@ function MachineBadge({ via }: { via: "ssh" | "tailscale" }) {
 /** An ssh host: its name, then its tabs as Sessions shows them (this window's own tabs). */
 function SshMachine({
   host,
+  missing,
   tabs,
   renderTab,
 }: {
   host: SshHost
+  missing?: boolean // gone from ~/.ssh/config: its tabs stay, nothing new starts on it
   tabs: Tab[]
   renderTab: (tab: Tab, depth?: number) => ReactNode
 }) {
@@ -350,7 +368,7 @@ function SshMachine({
         style={{ paddingLeft: 12 }}
         onContextMenu={(e) => {
           e.preventDefault()
-          setMenu({ x: e.clientX, y: e.clientY })
+          if (!missing) setMenu({ x: e.clientX, y: e.clientY })
         }}
       >
         <button
@@ -363,7 +381,12 @@ function SshMachine({
         </button>
         <button
           className="remote-open"
-          title={`Open a terminal on ${host.label}`}
+          title={
+            missing
+              ? `${host.label} is no longer in ~/.ssh/config`
+              : `Open a terminal on ${host.label}`
+          }
+          disabled={missing}
           onClick={() => open("tab")}
         >
           <span className="tree-icon">
@@ -385,22 +408,24 @@ function SshMachine({
             </span>
           </span>
         </button>
-        <span className="remote-actions">
-          <button
-            className="iconbtn"
-            title={`Split right on ${host.label}`}
-            onClick={() => open("row")}
-          >
-            <Columns size={13} />
-          </button>
-          <button
-            className="iconbtn"
-            title={`Split down on ${host.label}`}
-            onClick={() => open("column")}
-          >
-            <Rows size={13} />
-          </button>
-        </span>
+        {!missing && (
+          <span className="remote-actions">
+            <button
+              className="iconbtn"
+              title={`Split right on ${host.label}`}
+              onClick={() => open("row")}
+            >
+              <Columns size={13} />
+            </button>
+            <button
+              className="iconbtn"
+              title={`Split down on ${host.label}`}
+              onClick={() => open("column")}
+            >
+              <Rows size={13} />
+            </button>
+          </span>
+        )}
         {pinned && <PushPin size={11} className="remote-pin" aria-label="Pinned" />}
         {on && <span className="dot accent" title="Connected" />}
       </div>
@@ -434,11 +459,15 @@ function PeerMachine({
   label,
   m,
   followed,
+  extra,
+  renderTab,
 }: {
   machineKey: string
   label: string
   m?: MachineView
   followed: Map<string, string> // its pane → our session showing it
+  extra: Tab[]
+  renderTab: (tab: Tab, depth?: number) => ReactNode
 }) {
   const [shown, setShown] = useState(true)
   const [all, setAll] = useState(false)
@@ -455,10 +484,14 @@ function PeerMachine({
   // Followed panes it doesn't list (not connected now): still here, to go back to them.
   const listed = new Set(m?.panes?.panes.map((p) => p.id))
   const orphans = [...followed].filter(([pane]) => !listed.has(pane))
+  const followedListed = followed.size - orphans.length
   const open = (p: RemotePane) => {
     const sid = followed.get(p.id)
     if (sid) focusSession(sid)
-    else useStore.getState().openPeer({ key: machineKey, pane: p.id, machine: label }, p.title)
+    else
+      useStore
+        .getState()
+        .openPeer({ key: machineKey, pane: p.id, machine: label }, p.title || "terminal")
   }
   return (
     <div className="machine">
@@ -534,9 +567,12 @@ function PeerMachine({
           {orphans.map(([pane, sid]) => (
             <OrphanRow key={pane} sessionId={sid} />
           ))}
-          {live && total > followed.size && (
+          {extra.map((t) => renderTab(t, 16))}
+          {live && total > followedListed && (
             <button className="machine-all" style={{ marginLeft: 30 }} onClick={() => setAll(!all)}>
-              {all ? "Only what I follow ‹" : `Show all ${total} panes ›`}
+              {all
+                ? "Only what I follow ‹"
+                : `Show all ${total} ${total === 1 ? "pane" : "panes"} ›`}
             </button>
           )}
           {live && total === 0 && (

@@ -149,6 +149,38 @@ describe("Remote, the sidebar's last section", () => {
     expect(st().activeTabId).toBe(tab)
   })
 
+  it("Show all stays while panes are hidden, however many followed panes it no longer lists", () => {
+    st().openPeer({ key: "mini:7420", pane: "p1", machine: "mini" }, "a")
+    st().openPeer({ key: "mini:7420", pane: "gone", machine: "mini" }, "old")
+    const m = mini()
+    m.panes = { ...m.panes!, panes: m.panes!.panes.slice(0, 2) } // p1 + p2; "gone" isn't listed
+    useMachines.getState().set([m])
+    render(<Sidebar />)
+    fireEvent.click(within(body()).getByText("Show all 2 panes ›"))
+    expect(within(body()).getByText("landing")).toBeInTheDocument()
+  })
+
+  it("an untitled pane opens as a terminal; a folder in another minmux's tab keeps a row", () => {
+    const m = mini()
+    m.panes = { ...m.panes!, panes: [{ ...m.panes!.panes[1]!, title: "" }] }
+    useMachines.getState().set([m])
+    render(<Sidebar />)
+    fireEvent.click(within(body()).getByText("Show all 1 pane ›"))
+    fireEvent.click(within(body()).getByText("terminal"))
+    const sid = st().tabs[0]!.activeSessionId
+    expect(st().sessions[sid]!.title).toBe("terminal · mini")
+    act(() => st().openFolder("/Users/me/notes"))
+    expect(within(body()).getByText("notes")).toBeInTheDocument()
+  })
+
+  it("a host gone from ~/.ssh/config keeps its tabs listed, with nothing to start on it", () => {
+    st().newTab(hostShellOption(testHost("old")))
+    render(<Sidebar />)
+    const open = within(body()).getByTitle("old is no longer in ~/.ssh/config")
+    expect(open).toBeDisabled()
+    expect(within(body()).queryByTitle("Split right on old")).toBeNull()
+  })
+
   it("lists the devices using this computer now, once each, and follows changes", async () => {
     const view = (clients: { deviceId: string; name: string }[]) => ({
       status: { state: "off" as const },

@@ -2,7 +2,7 @@
 // control). A tab holds terminals of one origin only, so the sidebar can list each machine's
 // tabs under it (docs/design/REMOTE_CONTROL.md, "Remote in the sidebar"). Folder and file
 // entries are views, not processes: they have no origin and go anywhere. Pure.
-import { allSessionIds } from "./pane-tree"
+import { allSessionIds, findPane } from "./pane-tree"
 import type { Session, ShellOption, Tab } from "../types"
 
 /** "local", "ssh:<hostId>" or "peer:<machine key>". */
@@ -30,10 +30,21 @@ export function tabOrigin(tab: Tab, sessions: Record<string, Session>): Origin {
   return LOCAL
 }
 
-/** May entry `id` join `tab`? A terminal only into a tab of its own origin; a view anywhere. */
+/** Where a new terminal beside the tab's focus belongs: its terminal's machine (in a tab saved
+ *  before the rule, the focused one's, not the first's). */
+export function focusOrigin(tab: Tab, sessions: Record<string, Session>): Origin {
+  const s = sessions[tab.activeSessionId]
+  return s ? sessionOrigin(s) : tabOrigin(tab, sessions)
+}
+
+/** May entry `id` go into `tab`? A view anywhere; a terminal into its own tab (rearranging),
+ *  a tab with no terminal, or one with a terminal of its machine. */
 export function fitsTab(id: string, tab: Tab, sessions: Record<string, Session>): boolean {
   const s = sessions[id]
-  return !s || sessionOrigin(s) === tabOrigin(tab, sessions)
+  if (!s || findPane(tab.root, id)) return true
+  const mine = sessionOrigin(s)
+  const others = allSessionIds(tab.root).flatMap((x) => (sessions[x] ? [sessions[x]!] : []))
+  return others.length === 0 || others.some((o) => sessionOrigin(o) === mine)
 }
 
 /** Another minmux's tab: no new terminal starts in it (nothing starts a pane over there yet). */
