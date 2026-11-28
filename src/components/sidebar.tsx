@@ -17,11 +17,11 @@ import {
   GitPullRequest,
   Plus,
   Terminal,
-  X,
 } from "@phosphor-icons/react"
 import { activeTheme, canOpenTerminalIn, useStore } from "../store"
 import { useRemoteTyped } from "../lib/remote-typed"
 import { RemoteSection } from "./remote-section"
+import { RowClose } from "./row-close"
 import { LOCAL, tabOrigin } from "../lib/origin"
 import { sessionColor } from "../lib/session-color"
 import { agentPanes, paneAgents, type AgentKind } from "../lib/agent-graph"
@@ -61,7 +61,7 @@ import {
 
 /** Left sidebar: a tree of real sessions (tabs) → panes, with live status dots. */
 export function Sidebar() {
-  const tabDrag = useTabDrag("y") // reorder sessions: same order as the top bar
+  const tabDrag = useTabDrag("y", { sameOrigin: true }) // reorder sessions: same order as the top bar
   const tabs = useStore((s) => s.tabs)
   const activeTabId = useStore((s) => (s.activeView ? null : s.activeTabId)) // none behind a view
   const sessions = useStore((s) => s.sessions)
@@ -255,7 +255,7 @@ export function Sidebar() {
   for (let k = 0; k + 1 < replies.length; k += 2) lastMessage[replies[k]!] = replies[k + 1]!
 
   // One session (tab) and its panes: under Sessions, or under its ssh host in Remote (`depth`).
-  const renderTab = (tab: Tab, depth = 0) => {
+  const renderTab = (tab: Tab, depth = 0, skip?: (entryId: string) => boolean) => {
     const panes = allPanes(tab.root) // one walk → ids, pane count, visible set
     const ids = panes.flatMap((p) => p.entryIds) // terminals and folder tabs, in pane order
     const paneCount = panes.length
@@ -332,6 +332,7 @@ export function Sidebar() {
 
         {open &&
           ids.map((id) => {
+            if (skip?.(id)) return null
             const folder = objects[id]
             if (folder) {
               const isActive = active && tab.activeEntryId === id
@@ -747,32 +748,6 @@ function withGhHint(text: string, git: PaneGitInfo | undefined): string {
 }
 
 /** A row's hover ×: takes the meta's place while the row is hovered / focused (CSS only). */
-function RowClose({ title, onClose }: { title: string; onClose: () => void }) {
-  return (
-    <button
-      className="tree-close"
-      title={title}
-      aria-label={title}
-      // The row's mousedown selects / focuses it — closing must not; nor may the button take
-      // focus (the terminal you're typing in keeps it; a dialog focuses its own button).
-      onMouseDown={(e) => {
-        e.stopPropagation()
-        e.preventDefault()
-      }}
-      onClick={(e) => {
-        e.stopPropagation()
-        onClose()
-        // Closed at once (no dialog): keep typing where you were — or in the terminal that
-        // took over if you closed the focused one.
-        if (useStore.getState().closeConfirm) return
-        requestAnimationFrame(focusActiveEntry)
-      }}
-    >
-      <X size={12} />
-    </button>
-  )
-}
-
 /** "⎇ PR #51 merged" — the number shows it in the pull requests dialog; state colour-coded. */
 function PrLine({ pr, pane }: { pr: PrInfo; pane: string }) {
   const ui = prStateUi(pr.state)

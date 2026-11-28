@@ -60,6 +60,7 @@ describe("Remote, the sidebar's last section", () => {
     resetStore()
     useMachines.getState().set([])
     localStorage.removeItem("minmux.sidebar.remoteOpen")
+    localStorage.setItem("minmux.machines.open", "1")
     vi.mocked(ipc.machinesList).mockClear()
   })
 
@@ -107,9 +108,14 @@ describe("Remote, the sidebar's last section", () => {
     expect(b.queryByText("landing")).toBeNull()
   })
 
-  it("looks for other minmux only while the section is open (and on screen)", () => {
+  it("looks for other minmux only once asked, and only while the section is open", () => {
+    localStorage.removeItem("minmux.machines.open")
     render(<Sidebar />)
+    expect(ipc.machinesList).not.toHaveBeenCalled() // never on its own
+    fireEvent.click(screen.getByText("Find minmux on my other machines…"))
     expect(ipc.machinesList).toHaveBeenLastCalledWith(true)
+    expect(localStorage.getItem("minmux.machines.open")).toBe("1")
+    expect(screen.getByText(/Looking for minmux/)).toBeInTheDocument()
     fireEvent.click(screen.getByLabelText("Fold Remote"))
     expect(ipc.machinesList).toHaveBeenLastCalledWith(false)
     expect(localStorage.getItem("minmux.sidebar.remoteOpen")).toBe("0")
@@ -124,6 +130,17 @@ describe("Remote, the sidebar's last section", () => {
     expect(ipc.machinesList).toHaveBeenLastCalledWith(true)
     expect(scroll).toHaveBeenCalled()
     raf.mockRestore()
+  })
+
+  it("a followed pane closes from its row; a folder beside it doesn't list it twice", () => {
+    st().openPeer({ key: "mini:7420", pane: "p1", machine: "mini" }, "refactor auth")
+    act(() => st().openFolder("/Users/me/notes"))
+    useMachines.getState().set([mini()])
+    render(<Sidebar />)
+    expect(within(body()).getAllByText("refactor auth")).toHaveLength(1)
+    expect(within(body()).getByText("notes")).toBeInTheDocument()
+    fireEvent.click(within(body()).getAllByLabelText("Close terminal")[0]!)
+    expect(Object.values(st().sessions).some((x) => x.peer)).toBe(false)
   })
 
   it("a machine not approved asks for access; one that disconnected us reconnects", () => {

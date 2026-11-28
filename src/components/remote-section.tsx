@@ -35,6 +35,7 @@ import { tabOrigin } from "../lib/origin"
 import { agentIcon } from "./agent-icon"
 import { ContextMenu } from "./context-menu"
 import { focusEntry } from "./refocus-terminal"
+import { RowClose } from "./row-close"
 import type { SshHost, Tab } from "../types"
 
 const OPEN_KEY = "minmux.sidebar.remoteOpen"
@@ -54,30 +55,49 @@ const writeOpen = (v: boolean) => {
   }
 }
 
-/** Where the section is in the sidebar's list: floating at the bottom (`stuck`), on screen. */
-function useSectionView() {
+// Looking for the user's other minmux (a background process probing the tailnet) is opt-in, as
+// the "Your other machines" toggle was: its key carries over.
+const LOOK_KEY = "minmux.machines.open"
+const readLook = () => {
+  try {
+    return localStorage.getItem(LOOK_KEY) === "1"
+  } catch {
+    return false
+  }
+}
+const writeLook = (v: boolean) => {
+  try {
+    localStorage.setItem(LOOK_KEY, v ? "1" : "0")
+  } catch {
+    // not remembered: fine
+  }
+}
+
+/** Whether Remote's header floats at the bottom of the list (the section below the fold). */
+function useStuck() {
   const sentinel = useRef<HTMLDivElement>(null) // where the header sits in the list
-  const body = useRef<HTMLDivElement>(null)
   const [stuck, setStuck] = useState(false)
-  const [inView, setInView] = useState(typeof IntersectionObserver === "undefined")
   useEffect(() => {
     const root = sentinel.current?.parentElement
     if (!root || typeof IntersectionObserver === "undefined") return
     const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          if (e.target === sentinel.current)
-            setStuck(!e.isIntersecting && e.boundingClientRect.top >= (e.rootBounds?.bottom ?? 0))
-          else setInView(e.isIntersecting)
-        }
+      ([e]) => {
+        if (e)
+          setStuck(!e.isIntersecting && e.boundingClientRect.top >= (e.rootBounds?.bottom ?? 0))
       },
       { root },
     )
     if (sentinel.current) io.observe(sentinel.current)
-    if (body.current) io.observe(body.current)
     return () => io.disconnect()
   }, [])
-  return { sentinel, body, stuck, inView }
+  return { sentinel, stuck }
+}
+
+/** Close a terminal from its row (through the store's confirm rules). */
+function closeSession(sessionId: string) {
+  const s = useStore.getState()
+  const tab = s.tabs.find((t) => findPane(t.root, sessionId))
+  if (tab) s.requestCloseTerminal(tab.id, sessionId)
 }
 
 /** Focus a terminal in its tab (a row's click). */
@@ -93,10 +113,11 @@ function focusSession(sessionId: string) {
 export function RemoteSection({
   renderTab,
 }: {
-  renderTab: (tab: Tab, depth?: number) => ReactNode
+  renderTab: (tab: Tab, depth?: number, skip?: (entryId: string) => boolean) => ReactNode
 }) {
   const [open, setOpen] = useState(readOpen)
-  const view = useSectionView()
+  const [look, setLook] = useState(readLook)
+  const view = useStuck()
   const header = useRef<HTMLDivElement>(null)
 
   const hosts = useStore((s) => s.sshHosts)
@@ -165,13 +186,13 @@ export function RemoteSection({
     return out
   }, [machines, sessions])
 
-  // Looking for the other minmux costs a background process probing the tailnet: only while
-  // the section is open and on screen.
+  // Looking for the other minmux costs a background process probing the tailnet: only once
+  // asked for, and while the section is open (not on every scroll past it).
   useEffect(() => {
-    if (!open || !view.inView) return
+    if (!open || !look) return
     ipc.machinesList(true)
     return () => ipc.machinesList(false)
-  }, [open, view.inView])
+  }, [open, look])
 
   const waitingPeers = peerMachines.reduce(
     (n, x) =>
@@ -241,7 +262,7 @@ export function RemoteSection({
           </button>
         </span>
       </div>
-      <div ref={view.body} className="remote-body">
+      <div className="remote-body">
         {open && (
           <>
             <UsingThis />
@@ -272,9 +293,26 @@ export function RemoteSection({
             <RemoteEmpty
               loaded={loaded}
               hosts={hosts}
-              shown={shownHosts.length}
+              shown={sshMachines.length}
               peers={peerMachines.length}
             />
+            {look ? (
+              peerMachines.length === 0 && (
+                <div className="remote-group machine-empty">
+                  Looking for minmux on your other Tailscale machines…
+                </div>
+              )
+            ) : (
+              <button
+                className="remote-all"
+                onClick={() => {
+                  setLook(true)
+                  writeLook(true)
+                }}
+              >
+                Find minmux on my other machines…
+              </button>
+            )}
           </>
         )}
       </div>
@@ -346,7 +384,7 @@ function SshMachine({
   host: SshHost
   missing?: boolean // gone from ~/.ssh/config: its tabs stay, nothing new starts on it
   tabs: Tab[]
-  renderTab: (tab: Tab, depth?: number) => ReactNode
+  renderTab: (tab: Tab, depth?: number, skip?: (entryId: string) => boolean) => ReactNode
 }) {
   const [shown, setShown] = useState(true)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
@@ -390,7 +428,7 @@ function SshMachine({
           onClick={() => open("tab")}
         >
           <span className="tree-icon">
-            <Globe size={14} color={color ?? (on ? "var(--amber)" : "var(--dim)")} />
+            <Globe size={14} color={color ?? (on ? "var(--accent)" : "var(--dim)")} />
           </span>
           <span className="tree-labels">
             <span className="tree-primary-row">
@@ -467,7 +505,7 @@ function PeerMachine({
   m?: MachineView
   followed: Map<string, string> // its pane → our session showing it
   extra: Tab[]
-  renderTab: (tab: Tab, depth?: number) => ReactNode
+  renderTab: (tab: Tab, depth?: number, skip?: (entryId: string) => boolean) => ReactNode
 }) {
   const [shown, setShown] = useState(true)
   const [all, setAll] = useState(false)
@@ -485,6 +523,7 @@ function PeerMachine({
   const listed = new Set(m?.panes?.panes.map((p) => p.id))
   const orphans = [...followed].filter(([pane]) => !listed.has(pane))
   const followedListed = followed.size - orphans.length
+  const followedIds = new Set(followed.values()) // our sessions: listed as rows already
   const open = (p: RemotePane) => {
     const sid = followed.get(p.id)
     if (sid) focusSession(sid)
@@ -567,7 +606,7 @@ function PeerMachine({
           {orphans.map(([pane, sid]) => (
             <OrphanRow key={pane} sessionId={sid} />
           ))}
-          {extra.map((t) => renderTab(t, 16))}
+          {extra.map((t) => renderTab(t, 16, (id) => followedIds.has(id)))}
           {live && total > followedListed && (
             <button className="machine-all" style={{ marginLeft: 30 }} onClick={() => setAll(!all)}>
               {all
@@ -605,12 +644,10 @@ function PeerRow({
   const st = STATUS[pane.status]
   const Icon = pane.agent ? agentIcon(pane.agent) : Terminal
   return (
-    <button
+    // The row's label is its own button; the × is its sibling (a button can't hold buttons).
+    <div
       className={`tree-row remote-row machine-pane${active ? " active" : ""}${session ? "" : " unfollowed"}`}
       style={{ paddingLeft: 48 }}
-      disabled={disabled && !session}
-      title={session ? "Show it" : "Open it here"}
-      onClick={onOpen}
       draggable={!!session}
       onDragStart={(e) => {
         if (!session) return
@@ -622,24 +659,32 @@ function PeerRow({
       }}
       onDragEnd={() => useStore.getState().setDragging(null)}
     >
-      <span className="tree-icon">
-        <Icon
-          size={14}
-          weight="fill"
-          color={pane.color ?? (active ? "var(--accent)" : "var(--dim)")}
-        />
-      </span>
-      <span className="tree-labels">
-        <span className="tree-primary">{pane.title || "terminal"}</span>
-        {pane.status === "waiting" ? (
-          <span className="tree-sub attn">{pane.detail ?? "needs input"}</span>
-        ) : (
-          pane.snippet && <span className="tree-snippet">{pane.snippet}</span>
-        )}
-        {pane.where && <span className="tree-sub">{pane.where}</span>}
-      </span>
+      <button
+        className="remote-open"
+        disabled={disabled && !session}
+        title={session ? "Show it" : "Open it here"}
+        onClick={onOpen}
+      >
+        <span className="tree-icon">
+          <Icon
+            size={14}
+            weight="fill"
+            color={pane.color ?? (active ? "var(--accent)" : "var(--dim)")}
+          />
+        </span>
+        <span className="tree-labels">
+          <span className="tree-primary">{pane.title || "terminal"}</span>
+          {pane.status === "waiting" ? (
+            <span className="tree-sub attn">{pane.detail ?? "needs input"}</span>
+          ) : (
+            pane.snippet && <span className="tree-snippet">{pane.snippet}</span>
+          )}
+          {pane.where && <span className="tree-sub">{pane.where}</span>}
+        </span>
+      </button>
       {session ? (
         <>
+          <RowClose title="Close terminal" onClose={() => closeSession(session)} />
           {st.word && (
             <span className="tree-meta" style={{ color: `var(--${st.dot})` }}>
               {st.word}
@@ -650,7 +695,7 @@ function PeerRow({
       ) : (
         <span className="tree-meta status-faint">open</span>
       )}
-    </button>
+    </div>
   )
 }
 

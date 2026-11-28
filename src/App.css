@@ -804,7 +804,7 @@ body {
   color: var(--amber);
   border-color: var(--amber);
 }
-.machine-row .machine-ask {
+.machine-head .machine-ask {
   margin-left: auto;
   flex: 0 0 auto;
   font-size: 11px;
@@ -818,7 +818,7 @@ body {
   font: inherit;
   text-align: left;
 }
-.machine-pane:disabled {
+.machine-pane .remote-open:disabled {
   opacity: 0.5;
   cursor: default;
 }

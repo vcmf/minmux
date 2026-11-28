@@ -10,7 +10,7 @@ import { TAB_DRAG_TYPE, moveTo } from "../lib/tab-order"
 import { insertIndex } from "../lib/drop-zone"
 import { focusActiveEntry } from "./refocus-terminal"
 import { SURFACE_DRAG_TYPE, canDrop, type GroupDrop } from "../lib/group-move"
-import { fitsTab } from "../lib/origin"
+import { fitsTab, tabOrigin } from "../lib/origin"
 import type { Session, Tab } from "../types"
 
 /** Only into a tab of its own machine (lib/origin). */
@@ -25,7 +25,7 @@ export const SPRING_MS = 600 // a terminal held over a group this long opens it
 const JOIN_EDGE = 10 // px at each end of a group that mean "a new group here", not "join"
 
 /** Drag state + handlers for one list of sessions along `axis`. */
-export function useTabDrag(axis: "x" | "y") {
+export function useTabDrag(axis: "x" | "y", opts: { sameOrigin?: boolean } = {}) {
   const listRef = useRef<HTMLDivElement>(null)
   const [dragging, setDragging] = useState<string | null>(null)
   // Where the drop would land: index + the indicator's offset inside the list (px).
@@ -86,6 +86,9 @@ export function useTabDrag(axis: "x" | "y") {
     })
     const index = insertIndex(rects, axis === "x" ? e.clientX : e.clientY)
     const global = globalIndex(els, index)
+    // A list grouped by machine (the sidebar): a session only moves among its machine's.
+    if (opts.sameOrigin && dragId.current && !sameOriginSlot(els, index))
+      return { index: -1, offset: -1 }
     // Dropping where it already is changes nothing: no line there (index -1: nothing to do).
     const all = useStore.getState().tabs
     if (dragId.current && moveTo(all, dragId.current, global) === all)
@@ -119,6 +122,17 @@ export function useTabDrag(axis: "x" | "y") {
     if (index === 0) return Math.max(0, at(els[0]))
     const i = at(els[index - 1])
     return i < 0 ? all.length : i + 1
+  }
+
+  /** Is the slot among tabs of the dragged one's machine? (its neighbour above, else below) */
+  const sameOriginSlot = (els: HTMLElement[], index: number): boolean => {
+    const s = useStore.getState()
+    const byId = (id?: string) => s.tabs.find((t) => t.id === id)
+    const dragged = byId(dragId.current ?? undefined)
+    const near = [els[index - 1], els[index]]
+      .map((el) => byId(el?.dataset.tabDrag))
+      .find((t) => t && t.id !== dragged?.id)
+    return !dragged || !near || tabOrigin(near, s.sessions) === tabOrigin(dragged, s.sessions)
   }
 
   const isTabDrag = (e: DragEvent) => e.dataTransfer.types.includes(TAB_DRAG_TYPE)

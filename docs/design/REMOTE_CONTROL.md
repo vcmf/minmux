@@ -489,8 +489,9 @@ connecting / needs-you / down dots, and the find-a-host and ssh-config buttons.
 - Another minmux lists its tabs (as that machine reports them), each with the panes you
   **follow** (opened here); "Show all N panes" lists the rest, and opening one follows it. A
   followed pane that machine doesn't list now (not reachable) still leads back to its tab.
-- Looking for other minmux (the remote-client worker probing the tailnet) runs only while the
-  section is open and on screen.
+- Looking for other minmux (the remote-client worker probing the tailnet) is opt-in ("Find
+  minmux on my other machines…", remembered under the old toggle's key), then runs while the
+  section is open; scrolling never switches it.
 - **One machine per tab** (`lib/origin`): a tab holds terminals of one origin, `local`,
   `ssh:<host>` or `peer:<machine>`; folder and file entries are views and go anywhere. A drop
   into another machine's tab is refused (no drop hint either). A split or an opened host,

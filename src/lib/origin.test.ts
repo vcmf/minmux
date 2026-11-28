@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { makeLeaf } from "./pane-tree"
-import {
-  fitsTab,
-  focusOrigin,
-  isPeerTab,
-  LOCAL,
-  sessionOrigin,
-  shellOrigin,
-  tabOrigin,
-} from "./origin"
+import { fitsTab, focusOrigin, LOCAL, sessionOrigin, shellOrigin, tabOrigin } from "./origin"
 import type { Session, Tab } from "../types"
 
 const s = (id: string, over: Partial<Session> = {}): Session => ({
@@ -46,8 +38,6 @@ describe("origin", () => {
   it("a tab is its terminals' machine; one with none is local", () => {
     expect(tabOrigin(tab("A", "h"), sessions)).toBe("ssh:prod")
     expect(tabOrigin(tab("B", "obj:f1"), sessions)).toBe(LOCAL)
-    expect(isPeerTab(tab("C", "p"), sessions)).toBe(true)
-    expect(isPeerTab(tab("D", "l"), sessions)).toBe(false)
   })
 
   it("a terminal fits only a tab of its machine; a folder or file fits anywhere", () => {

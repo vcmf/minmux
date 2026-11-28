@@ -462,7 +462,8 @@ export const hintStillAsks = (
 function hintFor(state: AppState, shell: ShellOption, next: Partial<AppState>): Partial<AppState> {
   const alias = shell.remote?.label
   const ssh = state.settings.ssh
-  const tab = next.tabs?.find((t) => t.id === state.activeTabId)
+  // The tab the new terminal is in: the same one, or one of its own (another machine).
+  const tab = next.tabs?.find((t) => t.id === (next.activeTabId ?? state.activeTabId))
   if (!alias || !tab || ssh.integrationMode !== "ask") return {}
   if (!undecided(alias, ssh.integration) || state.hintDismissed.includes(alias)) return {}
   // Already offered on a split of this host: it stays there (moving it would resize that pane

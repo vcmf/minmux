@@ -46,7 +46,3 @@ export function fitsTab(id: string, tab: Tab, sessions: Record<string, Session>)
   const others = allSessionIds(tab.root).flatMap((x) => (sessions[x] ? [sessions[x]!] : []))
   return others.length === 0 || others.some((o) => sessionOrigin(o) === mine)
 }
-
-/** Another minmux's tab: no new terminal starts in it (nothing starts a pane over there yet). */
-export const isPeerTab = (tab: Tab, sessions: Record<string, Session>): boolean =>
-  tabOrigin(tab, sessions).startsWith("peer:")
