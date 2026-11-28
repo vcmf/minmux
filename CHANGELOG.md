@@ -3,6 +3,12 @@
 What changed in each minmux release, newest first. Generated from the pull request titles by
 [git-cliff](https://git-cliff.org): edit `cliff.toml`, not this file.
 
+## [0.1.74](https://github.com/vcmf/minmux/releases/tag/v0.1.74) - 2026-11-28
+
+### Added
+
+- Agent marks in session colours and markdown replies on the phone ([#268](https://github.com/vcmf/minmux/pull/268))
+
 ## [0.1.73](https://github.com/vcmf/minmux/releases/tag/v0.1.73) - 2026-11-28
 
 ### Added
