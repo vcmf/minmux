@@ -323,7 +323,6 @@ export function PaneView({
                   it,
                   matched.subOf[it.id],
                   agentState(it, matched.subOf[it.id], items, !!pane.working),
-                  items,
                   now,
                 )}
                 color={pane.color}
@@ -402,9 +401,11 @@ export function PaneView({
           openTerminal={() => setView("terminal")}
         />
       )}
-      {working && !stopped && (
+      {/* While it works; after a stop, while its sub-agents still run (they go on through Esc). */}
+      {((working && !stopped) || (stopped && running.length > 0)) && (
         <AgentsBar
           pane={pane}
+          lead={stopped ? "waiting for you" : undefined}
           items={items}
           now={now}
           open={agentsOpen}
@@ -663,8 +664,10 @@ function AgentsBar({
   open,
   toggle,
   agentName,
+  lead,
 }: {
   pane: RemotePane
+  lead?: string // what the lead does when it isn't working (stopped: "waiting for you")
   items: ChatItem[]
   now: number
   open: boolean
@@ -677,7 +680,10 @@ function AgentsBar({
   const color = pane.color ?? "var(--accent)"
   const { callOf } = matchAgents(pane.agents, items)
   return (
-    <section className={`agents-bar${open ? " open" : ""}`} aria-label={`${agentName} is working`}>
+    <section
+      className={`agents-bar${open ? " open" : ""}`}
+      aria-label={lead ? `${agentName}'s agents` : `${agentName} is working`}
+    >
       <button className="agents-head" aria-expanded={open} onClick={toggle}>
         <span className="dots" aria-hidden style={{ ["--dot" as string]: color }}>
           <span />
@@ -685,9 +691,13 @@ function AgentsBar({
           <span />
         </span>
         <span className="agents-title">
-          Working{running.length ? ` · ${agentsLabel(running.length, "background agent")}` : ""}
+          {lead
+            ? agentsLabel(running.length, "background agent")
+            : `Working${running.length ? ` · ${agentsLabel(running.length, "background agent")}` : ""}`}
         </span>
-        {start !== undefined && <span className="agents-time">{formatElapsed(now - start)}</span>}
+        {start !== undefined && !lead && (
+          <span className="agents-time">{formatElapsed(now - start)}</span>
+        )}
         <svg
           width="18"
           height="18"
@@ -710,10 +720,10 @@ function AgentsBar({
               <span className="agent-top">
                 main
                 <span className="agent-meta">
-                  {running.length ? `waiting on ${running.length}` : "working"}
+                  {lead ?? (running.length ? `waiting on ${running.length}` : "working")}
                 </span>
               </span>
-              {(tool || pane.tool) && (
+              {!lead && (tool || pane.tool) && (
                 <span className="agent-sub">
                   {tool ? `${tool.name} · ${tool.summary}` : pane.tool}
                 </span>
@@ -753,7 +763,7 @@ function SubAgentRow({
   color: string
 }) {
   const state = agentState(call, a, items, working)
-  const ran = agentElapsed(call, a, state, items, now)
+  const ran = agentElapsed(call, a, state, now)
   const time = ran === undefined ? "" : formatElapsed(ran)
   const live = state === "running" || state === "background"
   const meta = live

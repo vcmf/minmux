@@ -362,6 +362,47 @@ describe("PaneView", () => {
     expect(screen.getByText("Stopped")).toBeInTheDocument()
   })
 
+  it("stop with sub-agents running: they keep running, the bar stays, and you can send", () => {
+    const agents = [
+      { id: "a", type: "Explore", status: "working" as const },
+      { id: "b", type: "plan", status: "working" as const },
+    ]
+    const { push, sent, rerender, r } = setup({
+      pane: pane({ working: true, status: "working", agents }),
+    })
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [
+        { id: "u", kind: "user", text: "go", seq: 1 },
+        ...["Explore", "plan"].map((type, i) => ({
+          id: `c${i}`,
+          kind: "tool" as const,
+          name: "Agent",
+          summary: type,
+          agent: { type, description: type },
+          seq: i + 2,
+        })),
+      ],
+    })
+    fireEvent.click(screen.getByLabelText("More actions"))
+    fireEvent.click(screen.getByText("Stop Claude"))
+    const dialog = screen.getByRole("dialog")
+    expect(dialog).not.toHaveTextContent(/sub-agent|background/i) // nothing about sub-agents in the confirm
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop Claude" }))
+    push({ t: "interrupted", pane: "p", ok: true, ended: true })
+    // Main took the lead's turn as over; its sub-agents still run.
+    rerender({ pane: pane({ status: "working", agents }) })
+    expect(screen.getByText("Claude · waiting for you")).toBeInTheDocument()
+    expect(r.container.querySelectorAll(".agent-call.running")).toHaveLength(2)
+    expect(r.container.querySelectorAll(".agent-call.stopped")).toHaveLength(0)
+    expect(screen.getByRole("button", { name: /^2 background agents/ })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "stop the agents" } })
+    fireEvent.click(screen.getByLabelText("Send"))
+    expect(sent[sent.length - 1]).toMatchObject({ t: "send", text: "stop the agents" })
+  })
+
   it("stop refused: says why; view-only devices get no actions", () => {
     const { push } = setup({ pane: pane({ working: true, status: "working" }) })
     fireEvent.click(screen.getByLabelText("More actions"))

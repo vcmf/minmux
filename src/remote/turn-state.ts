@@ -17,7 +17,6 @@ export function formatElapsed(ms: number): string {
 interface Index {
   pos: Map<string, number> // item id → its place
   lastUser: number // the last message you sent (-1: none)
-  stops: number[] // where the "interrupted" lines are, in order
 }
 const indexes = new WeakMap<ChatItem[], Index>()
 
@@ -25,11 +24,10 @@ const indexes = new WeakMap<ChatItem[], Index>()
 function indexOf(items: ChatItem[]): Index {
   let ix = indexes.get(items)
   if (ix) return ix
-  ix = { pos: new Map(), lastUser: -1, stops: [] }
+  ix = { pos: new Map(), lastUser: -1 }
   items.forEach((it, i) => {
     ix!.pos.set(it.id, i)
     if (it.kind === "user") ix!.lastUser = i
-    if (it.kind === "interrupted") ix!.stops.push(i)
   })
   indexes.set(items, ix)
   return ix
@@ -56,15 +54,6 @@ export function leadTool(items: ChatItem[]): { name: string; summary: string } |
 
 export type CallState = "running" | "done" | "stopped" | "background"
 
-/** The interrupt after an item, if any (the transcript's "interrupted" line). */
-const interruptAfter = (item: ChatItem, items: ChatItem[]): ChatItem | undefined => {
-  const ix = indexOf(items)
-  const at = ix.pos.get(item.id)
-  if (at === undefined) return undefined
-  const i = ix.stops.find((x) => x > at)
-  return i === undefined ? undefined : items[i]
-}
-
 /** One sub-agent's state from its transcript call and graph node, shared by its row and list entry. */
 export function agentState(
   call: Tool | undefined,
@@ -72,10 +61,8 @@ export function agentState(
   items: ChatItem[],
   working: boolean,
 ): CallState {
+  // Only the call's own result says it was cut short: Esc stops the lead, not its sub-agents.
   if (call?.stopped) return "stopped"
-  // An interrupt stops a sub-agent running in the foreground (a background one runs on).
-  if (call && call.result === undefined && !call.agent?.background && interruptAfter(call, items))
-    return "stopped"
   if (sub) {
     if (sub.status === "done") return "done"
     if (call?.result === undefined) return "running"
@@ -86,8 +73,7 @@ export function agentState(
   const thisTurn = (indexOf(items).pos.get(call.id) ?? -1) > lastUser(items)
   if (call.result !== undefined)
     return call.agent?.background && working && thisTurn ? "background" : "done"
-  if (!thisTurn) return "done"
-  return working ? "running" : "stopped"
+  return thisTurn ? "running" : "done"
 }
 
 /** How long a sub-agent ran (so far): transcript times, else since first seen; none without an end. */
@@ -95,14 +81,12 @@ export function agentElapsed(
   call: Tool | undefined,
   sub: RemoteSubAgent | undefined,
   state: CallState,
-  items: ChatItem[],
   now: number,
 ): number | undefined {
   const start = call?.at ?? sub?.since
   if (start === undefined) return undefined
   if (state === "running" || state === "background") return Math.max(0, now - start)
-  const end =
-    call?.done ?? (state === "stopped" && call ? interruptAfter(call, items)?.at : undefined)
+  const end = call?.done
   return end === undefined || call?.at === undefined ? undefined : Math.max(0, end - call.at)
 }
 

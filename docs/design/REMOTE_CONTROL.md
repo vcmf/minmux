@@ -499,10 +499,12 @@ matrix, apart from the renderer's reducer and its known flaw. Main feeds it ever
   turn is on (or a dialog is up), then presses its interrupt keys (`agents/interrupt.ts`: one
   Esc for Claude and Codex, Esc twice 150 ms apart for OpenCode, whose first Esc only arms).
   They count as desktop keys for the wait tracker. Claude fires no hook on Esc, so once the
-  keys are written main takes the turn as over in the turn tracker, sub-agents with it (Esc
-  stops the foreground ones; the hooks don't say which run in the background). A pane the
-  tracker doesn't know stays unknown. If the agent didn't stop, its next hook puts the turn
-  back on; the wait tracker is unchanged and still keeps a message's Enter from answering a
+  keys are written main takes the lead's turn as over in the turn tracker. Esc stops only the
+  lead: its sub-agents and background agents run on (the user asks the lead to stop them), and
+  the pane takes a message meanwhile, as Claude Code's live prompt does ("Waiting for N
+  background agents"); the next turn counts sub-agents again as usual. A pane the tracker
+  doesn't know stays unknown, and the answer says no turn was ended (the phone then only says
+  "Esc sent"). If the agent didn't stop, its next hook puts the turn back on; the wait tracker is unchanged and still keeps a message's Enter from answering a
   dialog. The phone moves queued messages back into the box before it sends the interrupt and
   shows the stop (header, divider) as soon as main answers `ok`; the transcript's own line for
   that stop then replaces the phone's divider. Claude's

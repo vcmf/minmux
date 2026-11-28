@@ -49,11 +49,12 @@ describe("turn state", () => {
     expect(turnStart([])).toBeUndefined()
   })
 
-  it("a call alone: runs until its result or an interrupt; an interrupted result is stopped", () => {
+  it("a call alone: runs until its result; Esc doesn't stop it, only its own result says so", () => {
     const c = call()
     expect(agentState(c, undefined, [c], true)).toBe("running")
-    expect(agentState(c, undefined, [c], false)).toBe("stopped") // turn over, no result
-    expect(agentState(c, undefined, [c, { id: "i", kind: "interrupted" }], true)).toBe("stopped")
+    // The lead was stopped (turn over, an interrupt line): the sub-agent runs on.
+    expect(agentState(c, undefined, [c], false)).toBe("running")
+    expect(agentState(c, undefined, [c, { id: "i", kind: "interrupted" }], false)).toBe("running")
     expect(agentState(call({ result: "ok" }), undefined, [call()], true)).toBe("done")
     const cut = call({ result: "whatever its agent wrote", error: true, stopped: true })
     expect(agentState(cut, undefined, [cut], true)).toBe("stopped")
@@ -85,9 +86,9 @@ describe("turn state", () => {
     expect(agentState(bg, sub("working"), [], true)).toBe("background")
     // Not a background call: its result means it's done, whatever the graph has yet.
     expect(agentState(call({ result: "ok" }), sub("working"), [], true)).toBe("done")
-    // The transcript's interrupt wins over a graph that never heard the sub-agent stop.
-    expect(agentState(c, sub("working"), [c, { id: "i", kind: "interrupted" }], true)).toBe(
-      "stopped",
+    // After a stop the graph's word stands: running stays running.
+    expect(agentState(c, sub("working"), [c, { id: "i", kind: "interrupted" }], false)).toBe(
+      "running",
     )
     expect(agentState(undefined, sub("working"), [], true)).toBe("running")
     expect(agentState(undefined, sub("done"), [], true)).toBe("done")
@@ -95,14 +96,12 @@ describe("turn state", () => {
 
   it("elapsed: transcript times; a finished one without an end shows none", () => {
     const sub: RemoteSubAgent = { id: "x", type: "Explore", status: "done", since: 500 }
-    expect(agentElapsed(call(), undefined, "running", [], 6000)).toBe(5000)
-    expect(agentElapsed(call({ done: 4000 }), sub, "done", [], 9000)).toBe(3000)
-    expect(agentElapsed(call(), sub, "done", [], 9000)).toBeUndefined() // no end time known
-    expect(agentElapsed(undefined, sub, "done", [], 9000)).toBeUndefined()
-    expect(agentElapsed(undefined, { ...sub, status: "working" }, "running", [], 900)).toBe(400)
-    const c = call()
-    const cut = [c, { id: "i", kind: "interrupted" as const, at: 3000 }]
-    expect(agentElapsed(c, undefined, "stopped", cut, 9000)).toBe(2000)
+    expect(agentElapsed(call(), undefined, "running", 6000)).toBe(5000)
+    expect(agentElapsed(call({ done: 4000 }), sub, "done", 9000)).toBe(3000)
+    expect(agentElapsed(call(), sub, "done", 9000)).toBeUndefined() // no end time known
+    expect(agentElapsed(undefined, sub, "done", 9000)).toBeUndefined()
+    expect(agentElapsed(undefined, { ...sub, status: "working" }, "running", 900)).toBe(400)
+    expect(agentElapsed(call({ done: 3000, stopped: true }), undefined, "stopped", 9000)).toBe(2000)
   })
 
   it("matches top-level sub-agents to this turn's calls by type, in order; counts live ones", () => {

@@ -24,14 +24,21 @@ describe("turn tracker", () => {
     expect(run(t, { event: "PostToolUse" }, { event: "Stop" })).toBe("between")
   })
 
-  it("an interrupt ends the turn and its sub-agents; the next hook corrects it", () => {
+  it("an interrupt ends the lead's turn; sub-agents run on and a message may go", () => {
     const t = new TurnTracker()
     expect(t.interrupted(P)).toBe(false) // unknown pane: stays unknown
     expect(t.turn(P)).toBe("working")
     run(t, { event: "UserPromptSubmit" }, { event: "SubagentStart", agentId: "a" })
     expect(t.interrupted(P)).toBe(true)
-    expect(t.turn(P)).toBe("between")
+    expect(t.turn(P)).toBe("between") // its prompt takes input while "a" finishes
+    expect(run(t, { event: "PreToolUse", agentId: "a" })).toBe("between") // still running
+    expect(run(t, { event: "SubagentStop", agentId: "a" })).toBe("between")
+    // The next turn: sub-agents hold it on again as usual.
+    run(t, { event: "UserPromptSubmit" }, { event: "SubagentStart", agentId: "b" })
+    expect(run(t, { event: "Stop" })).toBe("working")
     // It didn't stop after all: its next event puts the turn back on.
+    run(t, { event: "SubagentStop", agentId: "b" })
+    t.interrupted(P)
     expect(run(t, { event: "PreToolUse" })).toBe("working")
   })
 
