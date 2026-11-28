@@ -4,7 +4,14 @@
 // by part id. A schema OpenCode changed makes a query throw: the pane says Chat view is unavailable.
 
 import { DatabaseSync } from "node:sqlite"
-import { clip, RESULT_MAX, TEXT_MAX, type ChatItem } from "../../src/lib/remote-chat"
+import {
+  agentCall,
+  clip,
+  RESULT_MAX,
+  stamp,
+  TEXT_MAX,
+  type ChatItem,
+} from "../../src/lib/remote-chat"
 import { questionsOf } from "./questions"
 import { ChatLog, type ChatReader } from "./chat-log"
 import { toolSummary } from "./claude-chat"
@@ -46,6 +53,10 @@ export function opencodeItem(row: Row): ChatItem | null {
     const state = (d.state ?? {}) as Record<string, unknown>
     const questions = name === "question" ? questionsOf(state.input) : null
     const output = str(state.output) || str(state.error)
+    const time = (state.time ?? {}) as Record<string, unknown>
+    const at = stamp(time.start)
+    const done = output || state.status === "error" ? stamp(time.end) : undefined
+    const agent = agentCall(name, state.input)
     if (questions)
       return output
         ? { id: row.id, kind: "question", questions, answer: clip(output, RESULT_MAX) }
@@ -57,6 +68,9 @@ export function opencodeItem(row: Row): ChatItem | null {
       summary: toolSummary(name, state.input),
       ...(output ? { result: clip(output, RESULT_MAX) } : {}),
       ...(state.status === "error" ? { error: true } : {}),
+      ...(at ? { at } : {}),
+      ...(done ? { done } : {}),
+      ...(agent ? { agent } : {}),
     }
   }
   return null

@@ -2,9 +2,21 @@
 // a client is connected. An agent pane's status comes from its lead session in the agent graph
 // (the sidebar's signals never flag the pane you're looking at; the phone isn't looking at it).
 
-import { paneLeads, type AgentGraph, type AgentStatus } from "./agent-graph"
+import {
+  paneLeads,
+  subAgents,
+  type AgentGraph,
+  type AgentNode,
+  type AgentStatus,
+} from "./agent-graph"
 import { allSessionIds } from "./pane-tree"
-import type { RemotePane, RemotePanes, RemoteStatus, RemoteTab } from "./remote-protocol"
+import type {
+  RemotePane,
+  RemotePanes,
+  RemoteStatus,
+  RemoteSubAgent,
+  RemoteTab,
+} from "./remote-protocol"
 import { messageSnippet, type PaneGitInfo } from "./pane-git"
 import {
   displaySessionTitle,
@@ -31,6 +43,51 @@ export interface RemotePanesInput {
   paste?: (id: string) => boolean | undefined
   color?: (id: string) => string | undefined // the agent session's accent (a dark-theme hex)
   git?: (id: string) => PaneGitInfo | undefined // its branch and PR, as the sidebar has them
+  seen?: FirstSeen // when each sub-agent was first seen running, and done (the phone's timers)
+}
+
+/** When each key was first seen (ms); keys not asked for in a sweep's round are forgotten. */
+export class FirstSeen {
+  private at = new Map<string, number>()
+  private live = new Set<string>()
+  constructor(private readonly now: () => number = Date.now) {}
+  get(key: string): number {
+    this.live.add(key)
+    let t = this.at.get(key)
+    if (t === undefined) this.at.set(key, (t = this.now()))
+    return t
+  }
+  /** Ends a round: forgets what it didn't ask for. */
+  sweep(): void {
+    for (const k of this.at.keys()) if (!this.live.has(k)) this.at.delete(k)
+    this.live.clear()
+  }
+}
+
+const SUB_AGENTS_MAX = 12
+
+/** A lead's sub-agents as the phone lists them: running first-come, then the finished ones. */
+export function remoteSubAgents(
+  graph: AgentGraph,
+  lead: AgentNode,
+  seen?: FirstSeen,
+): RemoteSubAgent[] {
+  return subAgents(graph, lead)
+    .slice(0, SUB_AGENTS_MAX)
+    .map(({ node: n }) => {
+      const a: RemoteSubAgent = {
+        id: n.id,
+        type: n.agentType,
+        status: n.status === "done" || n.status === "idle" ? "done" : n.status,
+      }
+      if (n.currentTool && a.status !== "done") a.tool = n.currentTool
+      if (n.tokens?.output) a.tokens = n.tokens.output
+      if (seen) {
+        a.since = seen.get(n.id)
+        if (a.status === "done") a.ended = seen.get(`${n.id}\u0000done`)
+      }
+      return a
+    })
 }
 
 /** The start of a reply, cleaned as the sidebar cleans it (only its head is looked at: cheap). */
@@ -65,7 +122,12 @@ export function buildRemotePanes(i: RemotePanesInput): RemotePanes {
         status,
         started: i.started(id),
       }
-      if (lead) pane.agent = lead.agent
+      if (lead) {
+        pane.agent = lead.agent
+        if (lead.currentTool) pane.tool = lead.currentTool
+        const subs = remoteSubAgents(i.agents, lead, i.seen)
+        if (subs.length) pane.agents = subs
+      }
       const color = lead ? i.color?.(id) : undefined
       if (color) pane.color = color
       const paste = i.paste?.(id)
@@ -96,6 +158,7 @@ export function buildRemotePanes(i: RemotePanesInput): RemotePanes {
     }
     return out
   })
+  i.seen?.sweep()
   return { tabs, panes, stale: false }
 }
 

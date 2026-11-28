@@ -41,7 +41,7 @@ import { wslContext } from "./lib/wsl"
 import { isPosixShell, type ResumePlan } from "./lib/resume"
 import { resolveDefaultShell } from "./lib/shells"
 import { isMac } from "./lib/platform"
-import { buildRemotePanes } from "./lib/remote-panes"
+import { buildRemotePanes, FirstSeen } from "./lib/remote-panes"
 import { sessionColor } from "./lib/session-color"
 import { startRemotePush } from "./lib/remote-push"
 import { useRemoteTyped } from "./lib/remote-typed"
@@ -105,29 +105,29 @@ function App() {
   useEffect(() => ipc.onMachines((list) => useMachines.getState().set(list)), [])
 
   // Remote control: the pane list goes to main only while a remote client is connected.
-  useEffect(
-    () =>
-      startRemotePush({
-        build: () => {
-          const s = useStore.getState()
-          return buildRemotePanes({
-            tabs: s.tabs,
-            sessions: s.sessions,
-            agents: s.agents,
-            home: s.home,
-            started: (id) => TerminalManager.isStarted(id),
-            paste: (id) => TerminalManager.bracketedPaste(id),
-            color: (id) => sessionColor(s.agentMeta[id], "dark"), // the phone's page is dark
-            git: (id) => s.paneGit[id],
-          })
-        },
-        send: (p) => ipc.remotePanes(p),
-        subscribe: (fn) => useStore.subscribe(fn),
-        wanted: () => ipc.remoteWanted(),
-        onWanted: (fn) => ipc.onRemoteWanted(fn),
-      }),
-    [],
-  )
+  useEffect(() => {
+    const seen = new FirstSeen() // when each sub-agent started and finished (the phone's timers)
+    return startRemotePush({
+      build: () => {
+        const s = useStore.getState()
+        return buildRemotePanes({
+          tabs: s.tabs,
+          sessions: s.sessions,
+          agents: s.agents,
+          home: s.home,
+          started: (id) => TerminalManager.isStarted(id),
+          paste: (id) => TerminalManager.bracketedPaste(id),
+          color: (id) => sessionColor(s.agentMeta[id], "dark"), // the phone's page is dark
+          git: (id) => s.paneGit[id],
+          seen,
+        })
+      },
+      send: (p) => ipc.remotePanes(p),
+      subscribe: (fn) => useStore.subscribe(fn),
+      wanted: () => ipc.remoteWanted(),
+      onWanted: (fn) => ipc.onRemoteWanted(fn),
+    })
+  }, [])
 
   // Load shells + settings, then restore the saved workspace (VS Code-style) or open a tab.
   // Settings first: a restored pane spawns with the theme's bg (COLORFGBG light/dark), and

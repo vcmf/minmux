@@ -1,0 +1,104 @@
+// Images a device attaches to a message (docs/design/REMOTE_CONTROL.md, "Attach an image"):
+// saved by the remote-host worker under the config dir, one folder per run of minmux, each with a
+// random name; the message then carries the path, and the agent reads the file. Images only:
+// the declared type must match the file's first bytes.
+import crypto from "node:crypto"
+import fs from "node:fs"
+import path from "node:path"
+import type { Readable } from "node:stream"
+import { UPLOAD_TYPES } from "../../src/lib/remote-protocol"
+
+export const KEEP_RUNS_MS = 7 * 24 * 3600_000 // older runs' folders are removed
+
+/** The image type a file's first bytes show (png, jpeg, gif, webp), or null. */
+export function sniffImage(b: Buffer): string | null {
+  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
+    return "image/png"
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg"
+  if (b.length >= 6 && /^GIF8[79]a$/.test(b.subarray(0, 6).toString("latin1"))) return "image/gif"
+  if (
+    b.length >= 12 &&
+    b.subarray(0, 4).toString("latin1") === "RIFF" &&
+    b.subarray(8, 12).toString("latin1") === "WEBP"
+  )
+    return "image/webp"
+  return null
+}
+
+/** The type a request declares, if it's one we take ("image/png; x=y" → "image/png"). */
+export function uploadType(contentType: string | undefined): string | null {
+  const t = (contentType ?? "").split(";")[0]!.trim().toLowerCase()
+  return t in UPLOAD_TYPES ? t : null
+}
+
+export type UploadResult =
+  { ok: true; path: string } | { ok: false; reason: "too-big" | "not-image" | "error" }
+
+/** Streams a request body into `dir` under a random name; checks size and content as it goes. */
+export async function saveUpload(
+  body: Readable,
+  dir: string,
+  type: string,
+  max: number,
+): Promise<UploadResult> {
+  const ext = UPLOAD_TYPES[type]
+  if (!ext) return { ok: false, reason: "not-image" }
+  const name = crypto.randomBytes(12).toString("hex") + ext
+  const final = path.join(dir, name)
+  const part = `${final}.part`
+  try {
+    await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 })
+  } catch {
+    return { ok: false, reason: "error" }
+  }
+  return new Promise<UploadResult>((resolve) => {
+    const out = fs.createWriteStream(part, { mode: 0o600 })
+    let size = 0
+    let head = Buffer.alloc(0)
+    let settled = false
+    const fail = (reason: "too-big" | "not-image" | "error") => {
+      if (settled) return
+      settled = true
+      body.unpipe(out)
+      body.destroy() // past the cap: no reading on (the page checks the size before sending)
+      // Removed once closed: a stream still opening would bring the file back.
+      out.once("close", () => void fs.promises.rm(part, { force: true }).catch(() => {}))
+      out.destroy()
+      resolve({ ok: false, reason })
+    }
+    body.on("data", (c: Buffer) => {
+      size += c.length
+      if (size > max) return fail("too-big")
+      if (head.length < 16) head = Buffer.concat([head, c]).subarray(0, 16)
+    })
+    body.on("error", () => fail("error"))
+    out.on("error", () => fail("error"))
+    out.on("finish", () => {
+      if (settled) return
+      if (size === 0 || sniffImage(head) !== type) return fail("not-image")
+      settled = true
+      fs.promises.rename(part, final).then(
+        () => resolve({ ok: true, path: final }),
+        () => {
+          void fs.promises.rm(part, { force: true }).catch(() => {})
+          resolve({ ok: false, reason: "error" })
+        },
+      )
+    })
+    body.pipe(out)
+  })
+}
+
+/** Removes earlier runs' folders older than KEEP_RUNS_MS (best-effort, never throws). */
+export async function sweepUploads(root: string, keep: string, now = Date.now()): Promise<void> {
+  try {
+    for (const e of await fs.promises.readdir(root, { withFileTypes: true })) {
+      const p = path.join(root, e.name)
+      if (!e.isDirectory() || p === keep) continue
+      const st = await fs.promises.stat(p)
+      if (now - st.mtimeMs > KEEP_RUNS_MS) await fs.promises.rm(p, { recursive: true, force: true })
+    }
+  } catch {
+    // no folder yet, or one we can't read: nothing to sweep
+  }
+}

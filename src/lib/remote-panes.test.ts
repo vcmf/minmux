@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { emptyGraph, reduceAgentEvent, type AgentEvent } from "./agent-graph"
 import { makeLeaf, splitNode } from "./pane-tree"
-import { buildRemotePanes, samePanes } from "./remote-panes"
+import { buildRemotePanes, FirstSeen, samePanes } from "./remote-panes"
 import type { Session, Tab } from "../types"
 
 const session = (id: string, over: Partial<Session> = {}): Session => ({
@@ -176,5 +176,51 @@ describe("buildRemotePanes", () => {
     })
     expect(samePanes(one, two)).toBe(true)
     expect(samePanes(null, two)).toBe(false)
+  })
+})
+
+describe("sub-agents on the phone", () => {
+  it("the lead's tool and its sub-agents, with first-seen times; forgotten once gone", () => {
+    let now = 1000
+    const seen = new FirstSeen(() => now)
+    const sessions = { a: session("a") }
+    const tabs = [tab("t1", makeLeaf("p1", "a"), "a")]
+    let agents = graph([
+      { event: "SessionStart", sessionId: "s1", paneId: "a" },
+      { event: "UserPromptSubmit", sessionId: "s1", paneId: "a" },
+      { event: "PreToolUse", sessionId: "s1", paneId: "a", toolName: "Bash" },
+      { event: "SubagentStart", sessionId: "s1", paneId: "a", agentId: "x", agentType: "Explore" },
+      { event: "PreToolUse", sessionId: "s1", paneId: "a", agentId: "x", toolName: "Grep" },
+      {
+        event: "TokenUsage",
+        sessionId: "s1",
+        agentId: "x",
+        tokens: { context: 5, output: 12_400 },
+      },
+    ])
+    const build = () =>
+      buildRemotePanes({ tabs, sessions, agents, home: "/Users/me", started: () => true, seen })
+        .panes[0]!
+    expect(build()).toMatchObject({
+      tool: "Bash",
+      agents: [
+        { id: "x", type: "Explore", status: "working", tool: "Grep", tokens: 12_400, since: 1000 },
+      ],
+    })
+    now = 5000
+    agents = reduceAgentEvent(agents, {
+      event: "SubagentStop",
+      sessionId: "s1",
+      paneId: "a",
+      agentId: "x",
+    })
+    const done = build().agents![0]!
+    expect(done).toMatchObject({ status: "done", since: 1000, ended: 5000 })
+    expect(done.tool).toBeUndefined()
+    // A new turn drops it: its times are forgotten, a later one with the same id starts fresh.
+    agents = reduceAgentEvent(agents, { event: "UserPromptSubmit", sessionId: "s1", paneId: "a" })
+    expect(build().agents).toBeUndefined()
+    now = 9000
+    expect(seen.get("x")).toBe(9000)
   })
 })

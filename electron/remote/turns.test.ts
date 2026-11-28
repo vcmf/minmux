@@ -24,6 +24,14 @@ describe("turn tracker", () => {
     expect(run(t, { event: "PostToolUse" }, { event: "Stop" })).toBe("between")
   })
 
+  it("an interrupt the screen confirmed ends the turn, sub-agents and all", () => {
+    const t = new TurnTracker()
+    run(t, { event: "UserPromptSubmit" }, { event: "SubagentStart", agentId: "a" })
+    t.interrupted(P)
+    expect(t.turn(P)).toBe("between")
+    expect(run(t, { event: "UserPromptSubmit" })).toBe("working")
+  })
+
   it("an auto-compaction mid-turn keeps the turn on", () => {
     const t = new TurnTracker()
     run(t, { event: "UserPromptSubmit" })

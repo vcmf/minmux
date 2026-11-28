@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import { PaneView, type PaneViewProps } from "./pane-view"
 
 vi.mock("@xterm/xterm", () => ({
@@ -135,11 +135,174 @@ describe("PaneView", () => {
     expect(screen.getByText(/conversation can't be shown here/)).toBeInTheDocument()
   })
 
-  it("mid-turn: write now, send once the agent finishes", () => {
-    setup({ pane: pane({ working: true }) })
-    expect(screen.getByText(/is working\. Write now/)).toBeInTheDocument()
+  it("mid-turn: queues messages (edit, remove), sends them as one when the turn ends", () => {
+    const { sent, push, rerender } = setup({ pane: pane({ working: true, status: "working" }) })
+    const box = screen.getByLabelText("Message") as HTMLTextAreaElement
+    expect(box.placeholder).toBe("Queue a message")
+    for (const text of ["open a PR", "tag me", "oops"]) {
+      fireEvent.change(box, { target: { value: text } })
+      fireEvent.click(screen.getByLabelText("Queue message"))
+    }
+    expect(sent.filter((m) => m.t === "send")).toEqual([]) // held here, not sent
+    expect(screen.getByText(/Queued · sent when Claude finishes this turn/)).toBeInTheDocument()
+    const items = screen.getAllByRole("listitem")
+    expect(items).toHaveLength(3)
+    fireEvent.click(within(items[2]!).getByText("Remove"))
+    fireEvent.click(within(screen.getAllByRole("listitem")[1]!).getByText("Edit"))
+    expect(box.value).toBe("tag me")
+    fireEvent.change(box, { target: { value: "tag me as reviewer" } })
+    fireEvent.click(screen.getByLabelText("Queue message"))
+    // The turn ends: the pane list says so, and the queue goes as one message, in order.
+    const free = pane({ status: "idle" })
+    rerender({ pane: free })
+    push({ t: "panes", panes: { tabs: [], panes: [free], stale: false } })
+    const out = sent.filter((m) => m.t === "send")
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ pane: "p", text: "open a PR\ntag me as reviewer" })
+    expect(screen.queryByText(/Queued ·/)).toBeNull()
+  })
+
+  it("a send refused as mid-turn is queued, not failed", () => {
+    const { sent, push } = setup()
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "next" } })
-    expect(screen.getByLabelText("Send")).toBeDisabled()
+    fireEvent.click(screen.getByLabelText("Send"))
+    push({ t: "ack", id: sent[sent.length - 1]!.id as string, ok: false, reason: "working" })
+    expect(screen.getByText(/Queued ·/)).toBeInTheDocument()
+    expect(screen.getByText("next")).toBeInTheDocument()
+  })
+
+  it("sub-agents: a row per call, the working bar opens to the agent list", () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const now = Date.now()
+    const { push } = setup({
+      pane: pane({
+        working: true,
+        status: "working",
+        color: "#4ec97a",
+        agents: [
+          {
+            id: "a",
+            type: "code-review",
+            status: "working",
+            tool: "Read",
+            tokens: 79_900,
+            since: now - 65_000,
+          },
+          { id: "b", type: "plan", status: "done", since: now - 30_000, ended: now - 8_000 },
+        ],
+      }),
+    })
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [
+        { id: "u", kind: "user", text: "review it", at: now - 220_000 },
+        {
+          id: "t1",
+          kind: "tool",
+          name: "Agent",
+          summary: "Review PR 212",
+          agent: { type: "code-review", description: "Review PR 212" },
+          at: now - 65_000,
+        },
+        { id: "t2", kind: "tool", name: "Bash", summary: "npm test" },
+      ],
+    })
+    expect(screen.getByText("Claude · working · 1 agent")).toBeInTheDocument()
+    expect(screen.getByText("code-review · Review PR 212")).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "running" })).toBeInTheDocument()
+    expect(screen.getByText("1m 5s")).toBeInTheDocument()
+    const bar = screen.getByRole("button", { name: /Working · 1 background agent/ })
+    expect(bar).toHaveTextContent("3m 40s")
+    fireEvent.click(bar)
+    expect(screen.getByText("waiting on 1")).toBeInTheDocument()
+    expect(screen.getByText("Bash · npm test")).toBeInTheDocument()
+    expect(screen.getByText("1m 5s · ↓ 80k")).toBeInTheDocument()
+    expect(screen.getByText("done · 22s")).toBeInTheDocument()
+    vi.useRealTimers()
+  })
+
+  it("stop: asks first, presses Esc via interrupt, puts the queue back in the box", () => {
+    const { sent, push } = setup({
+      pane: pane({ working: true, status: "working" }),
+      machine: "studio-mac",
+    })
+    const box = screen.getByLabelText("Message") as HTMLTextAreaElement
+    for (const text of ["open a PR", "tag me"]) {
+      fireEvent.change(box, { target: { value: text } })
+      fireEvent.click(screen.getByLabelText("Queue message"))
+    }
+    fireEvent.click(screen.getByLabelText("More actions"))
+    expect(screen.getByText("Attach an image")).toBeInTheDocument()
+    expect(screen.getByText("Presses Esc on studio-mac · asks you first")).toBeInTheDocument()
+    fireEvent.click(screen.getByText("Stop Claude"))
+    const dialog = screen.getByRole("dialog", { name: "Stop Claude?" })
+    expect(dialog).toHaveTextContent("Presses Esc in agent-fleet on studio-mac")
+    expect(dialog).toHaveTextContent("Your 2 queued messages move back")
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop Claude" }))
+    expect(sent[sent.length - 1]).toEqual({ t: "interrupt", pane: "p" })
+    expect(box.value).toBe("open a PR\ntag me")
+    expect(screen.getByText("2 queued messages moved back here")).toBeInTheDocument()
+    push({ t: "interrupted", pane: "p", ok: true })
+    expect(screen.getByText("Claude · waiting for you")).toBeInTheDocument()
+    expect(screen.getByText("Interrupted")).toBeInTheDocument()
+    expect(screen.getByText("What should Claude do instead?")).toBeInTheDocument()
+    expect(box.placeholder).toBe("Tell Claude what to do instead")
+    // The transcript's own line replaces the local one.
+    push({ t: "chat", pane: "p", items: [{ id: "i", kind: "interrupted" }] })
+    expect(screen.getAllByText("Interrupted")).toHaveLength(1)
+  })
+
+  it("stop refused: says why; view-only devices get no actions", () => {
+    const { push } = setup({ pane: pane({ working: true, status: "working" }) })
+    fireEvent.click(screen.getByLabelText("More actions"))
+    fireEvent.click(screen.getByText("Stop Claude"))
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Claude" }))
+    push({ t: "interrupted", pane: "p", ok: false, reason: "not-working" })
+    expect(screen.getByText("It had already stopped.")).toBeInTheDocument()
+    expect(screen.queryByText("Interrupted")).toBeNull()
+  })
+
+  it("no Stop when the agent isn't working; view-only: no more-actions button", () => {
+    setup()
+    fireEvent.click(screen.getByLabelText("More actions"))
+    expect(screen.queryByText("Stop Claude")).toBeNull()
+    expect(screen.getByText("Attach an image")).toBeInTheDocument()
+  })
+
+  it("attach: uploads the image, sends its path with the message", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ path: "/up/abc.png" })))
+    vi.stubGlobal("fetch", fetchMock)
+    const { sent, r } = setup()
+    const input = r.container.querySelector("input[type=file]") as HTMLInputElement
+    const f = new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" })
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [f] } })
+    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/upload",
+      expect.objectContaining({ method: "POST" }),
+    )
+    expect(screen.getByText("shot.png")).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "look" } })
+    fireEvent.click(screen.getByLabelText("Send"))
+    expect(sent[sent.length - 1]).toMatchObject({ t: "send", text: "look /up/abc.png" })
+    vi.unstubAllGlobals()
+  })
+
+  it("tool icons: a skill and an artifact", () => {
+    const { push, r } = setup()
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [
+        { id: "s", kind: "tool", name: "Skill", summary: "run-minmux" },
+        { id: "a", kind: "tool", name: "Artifact", summary: "publish" },
+      ],
+    })
+    expect(r.container.querySelectorAll("svg.tool-icon")).toHaveLength(2)
   })
 
   it("view-only and unavailable panes", () => {

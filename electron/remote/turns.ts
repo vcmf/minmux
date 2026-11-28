@@ -102,6 +102,13 @@ export class TurnTracker {
     t.startedAt = this.now()
   }
 
+  /** The agent showed it stopped after an interrupt from a device (its screen, read by main:
+   *  Claude fires no hook on Esc). At its prompt, as after the idle reminder: an interrupted
+   *  sub-agent may never send its SubagentStop. */
+  interrupted(pane: string): void {
+    this.panes.set(pane, { stopped: true, subs: new Set<string>() })
+  }
+
   drop(pane: string): void {
     this.panes.delete(pane)
   }

@@ -2,7 +2,12 @@
 // it when off, and answers its questions from the device table (main holds the authority).
 // Off means no worker and no remote code on any path.
 
-import type { AnswerRefusal, RemotePanes, SendRefusal } from "../../src/lib/remote-protocol"
+import type {
+  AnswerRefusal,
+  InterruptRefusal,
+  RemotePanes,
+  SendRefusal,
+} from "../../src/lib/remote-protocol"
 import type { ChatLead } from "../agents/chat-lead"
 import type { TermSnapshot } from "./term-mirror"
 import type { Decision, DeviceTable } from "./devices"
@@ -44,6 +49,11 @@ export interface RemoteHostDeps {
   answer?: (
     call: Extract<RpcCall, { op: "answer" }>,
   ) => Promise<{ ok: boolean; reason?: AnswerRefusal }>
+  /** A device stops a pane's agent mid-turn (main checks, then presses Esc there). */
+  interrupt?: (
+    deviceId: string,
+    pane: string,
+  ) => Promise<{ ok: boolean; reason?: InterruptRefusal }>
   workerGone?: () => void // the worker exited or was replaced: its taps are gone with it
   /** A device's message for a pane (main checks and types it). */
   send?: (
@@ -69,6 +79,7 @@ export const FAILED: { [K in RpcCall["op"]]: Extract<RpcResult, { op: K }> } = {
   keys: { op: "keys", result: false },
   answerable: { op: "answerable", result: false },
   answer: { op: "answer", result: { ok: false, reason: "error" } },
+  interrupt: { op: "interrupt", result: { ok: false, reason: "error" } },
 }
 
 export class RemoteHost {
@@ -246,6 +257,14 @@ export class RemoteHost {
         return {
           op: "answer",
           result: (await this.deps.answer?.(call)) ?? { ok: false, reason: "error" },
+        }
+      case "interrupt":
+        return {
+          op: "interrupt",
+          result: (await this.deps.interrupt?.(call.deviceId, call.pane)) ?? {
+            ok: false,
+            reason: "error",
+          },
         }
       case "keys":
         return {

@@ -2,7 +2,7 @@
 // unknown records are skipped; text Codex injects into the user's turn is left out.
 
 import { isTypedPrompt } from "../../src/lib/past-sessions"
-import { clip, RESULT_MAX, TEXT_MAX } from "../../src/lib/remote-chat"
+import { clip, RESULT_MAX, stamp, TEXT_MAX } from "../../src/lib/remote-chat"
 import { questionsOf } from "./questions"
 import { JsonlChat, type ChatLog, type ChatReader } from "./chat-log"
 import { toolSummary } from "./claude-chat"
@@ -38,8 +38,13 @@ function customSummary(name: string, input: string): string {
 }
 
 export function codexLine(o: Record<string, unknown>, log: ChatLog, lineNo: number): void {
-  if (o.type !== "response_item") return
   const p = (o.payload ?? {}) as Record<string, unknown>
+  const at = stamp(o.timestamp)
+  const when = at ? { at } : {}
+  // Someone stopped the turn (Esc): Codex records it as an event, not a message.
+  if (o.type === "event_msg" && p.type === "turn_aborted")
+    return log.upsert({ id: `l${lineNo}`, kind: "interrupted", ...when })
+  if (o.type !== "response_item") return
   const id = str(p.id) || `l${lineNo}`
   switch (p.type) {
     case "message": {
@@ -48,10 +53,10 @@ export function codexLine(o: Record<string, unknown>, log: ChatLog, lineNo: numb
           .map((t) => typedText(t))
           .filter((t): t is string => t !== undefined && isTypedPrompt(t, INJECTED))
           .join("\n")
-        if (said.trim()) log.upsert({ id, kind: "user", text: clip(said, TEXT_MAX) })
+        if (said.trim()) log.upsert({ id, kind: "user", text: clip(said, TEXT_MAX), ...when })
       } else if (p.role === "assistant") {
         const said = texts(p.content, "output_text").join("\n")
-        if (said.trim()) log.upsert({ id, kind: "assistant", text: clip(said, TEXT_MAX) })
+        if (said.trim()) log.upsert({ id, kind: "assistant", text: clip(said, TEXT_MAX), ...when })
       }
       return
     }
@@ -64,14 +69,15 @@ export function codexLine(o: Record<string, unknown>, log: ChatLog, lineNo: numb
       if (questions) return log.upsert({ id, kind: "question", questions })
       const summary =
         p.type === "custom_tool_call" ? customSummary(name, str(p.input)) : toolSummary(name, args)
-      return log.upsert({ id, kind: "tool", name, summary })
+      return log.upsert({ id, kind: "tool", name, summary, ...when })
     }
     case "function_call_output":
     case "custom_tool_call_output": {
       const target = log.calls.get(str(p.call_id))
       const item = target ? log.get(target) : undefined
       const text = outputText(p.output)
-      if (item?.kind === "tool") log.upsert({ ...item, result: clip(text, RESULT_MAX) })
+      if (item?.kind === "tool")
+        log.upsert({ ...item, result: clip(text, RESULT_MAX), ...(at ? { done: at } : {}) })
       else if (item?.kind === "question") log.upsert({ ...item, answer: clip(text, RESULT_MAX) })
       return
     }

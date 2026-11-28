@@ -48,7 +48,12 @@ interface Reply {
 function request(
   port: number,
   p: string,
-  o: { method?: string; headers?: Record<string, string>; body?: string; raw?: boolean } = {},
+  o: {
+    method?: string
+    headers?: Record<string, string>
+    body?: string | Buffer
+    raw?: boolean
+  } = {},
 ): Promise<Reply & { buf: Buffer }> {
   return new Promise((resolve, reject) => {
     const r = http.request(
@@ -96,6 +101,7 @@ describe("remote host server", () => {
   let untapped: string[]
   let keys: string[]
   let answers: { n: number; seen: string; deadline: number }[]
+  let interrupts: string[]
 
   beforeEach(async () => {
     port = await freePort()
@@ -113,6 +119,7 @@ describe("remote host server", () => {
     untapped = []
     keys = []
     answers = []
+    interrupts = []
     host = new RemoteHost({
       fork: () => {
         const handlers: { message: ((m: FromHost) => void)[]; exit: (() => void)[] } = {
@@ -175,8 +182,12 @@ describe("remote host server", () => {
         sent.push({ deviceId, pane, text, id })
         return { ok: true }
       },
+      interrupt: async (_d, pane) => {
+        interrupts.push(pane)
+        return pane === "idle" ? { ok: false, reason: "not-working" } : { ok: true }
+      },
     })
-    host.apply({ port, staticDir: dir })
+    host.apply({ port, staticDir: dir, uploadDir: path.join(dir, "uploads", "run") })
     await until(() => host.state.status.state === "listening")
   })
 
@@ -893,6 +904,63 @@ describe("remote host server", () => {
     await until(() => v.got.some((m) => m.t === "ack"))
     expect(v.got.find((m) => m.t === "ack")).toMatchObject({ ok: false, reason: "not-allowed" })
     expect(sent).toHaveLength(1)
+  })
+
+  it("interrupt: relayed to main for a listed pane; view-only devices refused here", async () => {
+    host.setPanes({
+      tabs: [{ id: "t", title: "t" }],
+      panes: ["busy1", "idle"].map((id) => ({
+        id,
+        tab: "t",
+        title: id,
+        kind: "agent" as const,
+        status: "working" as const,
+        started: true,
+      })),
+      stale: false,
+    })
+    const cookie = await approve()
+    const s = await hello(cookie)
+    for (const pane of ["busy1", "idle", "nope"])
+      s.ws.send(JSON.stringify({ t: "interrupt", pane }))
+    await until(() => s.got.filter((m) => m.t === "interrupted").length === 3)
+    expect(s.got.filter((m) => m.t === "interrupted")).toEqual([
+      { t: "interrupted", pane: "busy1", ok: true },
+      { t: "interrupted", pane: "idle", ok: false, reason: "not-working" },
+      { t: "interrupted", pane: "nope", ok: false, reason: "no-pane" },
+    ])
+    expect(interrupts).toEqual(["busy1", "idle"])
+
+    table.setPermission(table.list()[0]!.id, "view")
+    const v = await hello(cookie)
+    v.ws.send(JSON.stringify({ t: "interrupt", pane: "busy1" }))
+    await until(() => v.got.some((m) => m.t === "interrupted"))
+    expect(v.got.find((m) => m.t === "interrupted")).toMatchObject({ reason: "not-allowed" })
+    expect(interrupts).toHaveLength(2)
+  })
+
+  it("upload: an image from our page and a device that may send, saved with a random name", async () => {
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(64, 1)])
+    const up = (headers: Record<string, string>, body: Buffer = png) =>
+      request(port, "/api/upload", { method: "POST", headers, body })
+    const cookie = await approve()
+    const img = { ...origin(), Cookie: cookie, "Content-Type": "image/png" }
+    expect((await up({ ...img, Origin: "http://evil" })).status).toBe(403)
+    expect((await up({ ...origin(), "Content-Type": "image/png" })).status).toBe(401)
+    expect((await up({ ...img, "Content-Type": "image/svg+xml" })).status).toBe(415)
+    expect((await up(img, Buffer.from("<svg/>"))).status).toBe(415) // says png, isn't
+    const ok = await up(img)
+    expect(ok.status).toBe(200)
+    const saved = (JSON.parse(ok.body) as { path: string }).path
+    expect(path.dirname(saved)).toBe(path.join(dir, "uploads", "run"))
+    expect(fs.readFileSync(saved).equals(png)).toBe(true)
+    // Past the cap mid-stream (no length said): cut off, and the server goes on.
+    const big = Buffer.concat([png, Buffer.alloc(10 * 1024 * 1024 + 1)])
+    const cut = await up(img, big).catch(() => ({ status: 0 }))
+    expect([0, 413]).toContain(cut.status)
+    expect((await up(img)).status).toBe(200)
+    table.setPermission(table.list()[0]!.id, "view")
+    expect((await up(img)).status).toBe(403)
   })
 
   it("reports a missing CLI", async () => {

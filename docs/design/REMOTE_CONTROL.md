@@ -475,6 +475,40 @@ matrix, apart from the renderer's reducer and its known flaw. Main feeds it ever
   `snippet`, `pr`; `RemoteTab.sub`). Not on the phone (yet): the sidebar's lines for the folder
   an agent works in when it isn't the shell's ("in …", "edits …") and their PRs.
 
+**As built, the chat's next round (2026-11-28):**
+
+- **Sub-agents.** A sub-agent call (Claude's `Task` / `Agent`, OpenCode's `task`) is a chat item
+  with its type and description; the transcript's line times give its start and end (`at`,
+  `done`). It shows as a 44px row: a ring while running, a check when done, "stopped" when an
+  interrupt cut it. The list above the message box comes from the desktop's agent graph: each
+  pane's lead sends its current tool and its sub-agents (type, status, tool, output tokens) in
+  `RemotePane.agents`, built with the rest of the pane list (same push, same throttle; the
+  renderer stamps when it first saw each one, only while a device is connected). Elapsed times
+  prefer the call's transcript time; the "main" row's current tool is the turn's last call
+  without a result.
+- **Queued messages.** Mid-turn, Send stays on ("Queue a message"): the message waits in the
+  phone's outbox, editable, and goes when the pane list says the turn is over. Several queued
+  ones go as one message, in order (one turn takes one message; main still refuses mid-turn
+  sends, so nothing changes there). A send refused as "working" (the phone hadn't heard yet)
+  is queued too. The same for all three agents: the phone holds them, not the agent.
+- **Stop.** `interrupt { pane }` → `interrupted { pane, ok, reason? }`. The worker refuses view
+  devices and unlisted panes; main checks the device may send, an agent leads the pane and its
+  turn is on (or a dialog is up), then presses its interrupt keys (`agents/interrupt.ts`: one
+  Esc for Claude and Codex, Esc twice 150 ms apart for OpenCode, whose first Esc only arms).
+  They count as desktop keys for the wait tracker. Claude fires no hook on Esc, so main then
+  reads the desktop's own screen for ~3 s: one more "What should Claude do instead?" (Codex:
+  "Conversation interrupted") than before the key ends the turn in the turn tracker, sub-agents
+  and all. No such line (or no window): the turn ends with the agent's next hook as before. The
+  phone moves queued messages back into the box before it sends the interrupt. Claude's
+  `[Request interrupted by user…]` and Codex's `turn_aborted` are an "interrupted" chat item.
+- **Attach an image.** `POST /api/upload` on the worker: our page's Origin, an approved device
+  that may send, `image/png|jpeg|gif|webp` whose first bytes agree, at most 10 MB, one at a time
+  per device. Saved as `configDir()/remote-uploads/<run>/<random>.<ext>` (0600, folder 0700);
+  earlier runs' folders go after a week. The message carries the path: Claude Code and Codex
+  both read an image from a path in the prompt. Not for ssh panes (the file is on this
+  machine); a WSL pane gets the Windows path as is.
+- The Skill tool shows Phosphor's Lightning, the Artifact tool its Browser icon.
+
 ## HTTPS and notifications (step 6)
 
 - **Use HTTPS**: `tailscale serve --bg` forwarding to a **unix socket** with 0600 permissions (or,

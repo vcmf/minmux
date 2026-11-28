@@ -49,6 +49,15 @@ describe("parseClientMessage", () => {
     ).toBeNull()
   })
 
+  it("interrupt names a pane, nothing else", () => {
+    expect(parseClientMessage('{"t":"interrupt","pane":"p","keys":"\\u0003"}')).toEqual({
+      t: "interrupt",
+      pane: "p",
+    })
+    expect(parseClientMessage('{"t":"interrupt"}')).toBeNull()
+    expect(parseClientMessage(`{"t":"interrupt","pane":"${"p".repeat(300)}"}`)).toBeNull()
+  })
+
   it("parseHostMessage checks the tag", () => {
     expect(parseHostMessage('{"t":"tick"}')).toEqual({ t: "tick" })
     expect(parseHostMessage('{"x":1}')).toBeNull()

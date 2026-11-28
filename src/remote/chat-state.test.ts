@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest"
-import { acked, applyChat, emptyChat, refusalText, resendable, type Outgoing } from "./chat-state"
+import {
+  acked,
+  applyChat,
+  emptyChat,
+  flushable,
+  queuedFor,
+  refusalText,
+  resendable,
+  takesMessage,
+  type Outgoing,
+} from "./chat-state"
+import type { RemotePane } from "../lib/remote-protocol"
 
 const u = (id: string, text = id) => ({ id, kind: "user" as const, text })
 
@@ -58,5 +69,46 @@ describe("outbox", () => {
     expect(out[1]).toMatchObject({ state: "failed", reason: "waiting" })
     expect(refusalText("waiting")).toMatch(/asking/)
     expect(acked(out, { t: "ack", id: "a", ok: true })[0]!.state).toBe("sent")
+  })
+})
+
+describe("queued messages", () => {
+  const o = (id: string, pane: string, state: Outgoing["state"], text = id): Outgoing => ({
+    id,
+    pane,
+    text,
+    at: 0,
+    state,
+  })
+  const p = (id: string, over: Partial<RemotePane> = {}): RemotePane => ({
+    id,
+    tab: "t",
+    title: id,
+    kind: "agent",
+    status: "idle",
+    started: true,
+    ...over,
+  })
+
+  it("a send refused as mid-turn becomes queued; other refusals fail", () => {
+    const out = [o("a", "p", "sending"), o("b", "p", "sending")]
+    const next = acked(acked(out, { t: "ack", id: "a", ok: false, reason: "working" }), {
+      t: "ack",
+      id: "b",
+      ok: false,
+      reason: "waiting",
+    })
+    expect(next.map((x) => x.state)).toEqual(["queued", "failed"])
+    expect(queuedFor(next, "p").map((x) => x.id)).toEqual(["a"])
+  })
+
+  it("flushes a pane's queue as one message, in order, once it takes one", () => {
+    const out = [o("1", "p", "queued", "one"), o("x", "q", "queued"), o("2", "p", "queued", "two")]
+    expect(flushable(out, [p("p", { working: true }), p("q", { asking: true })])).toEqual([])
+    expect(flushable(out, [p("p"), p("q", { started: false })])).toEqual([
+      { pane: "p", text: "one\ntwo", ids: ["1", "2"] },
+    ])
+    expect(flushable(out, [])).toEqual([]) // its pane isn't listed: kept
+    expect(takesMessage(undefined)).toBe(false)
   })
 })

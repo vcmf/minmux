@@ -17,6 +17,17 @@ export const isPermission = (v: unknown): v is Permission =>
 /** A pane's status as the phone shows it (agent panes from the agent graph, else the shell's). */
 export type RemoteStatus = "working" | "waiting" | "idle"
 
+/** A sub-agent of a pane's lead session, as the phone's agent list shows it (the agent graph). */
+export interface RemoteSubAgent {
+  id: string
+  type: string // Explore, code-review…; "agent" when its agent didn't say
+  status: "working" | "waiting" | "done"
+  tool?: string // the tool it runs now
+  tokens?: number // output tokens so far, when known
+  since?: number // when the desktop first saw it (ms, the computer's clock)
+  ended?: number // when the desktop first saw it done
+}
+
 /** One terminal session, as listed to remote clients. */
 export interface RemotePane {
   id: string // the terminal's session id
@@ -38,6 +49,8 @@ export interface RemotePane {
   asking?: boolean // its agent shows a dialog now (main's wait tracker; not the idle reminder)
   waitId?: string // …which one (a device names it when answering)
   working?: boolean // its agent is mid-turn (or main hasn't seen it stop): no message until then
+  tool?: string // the tool its lead agent runs now
+  agents?: RemoteSubAgent[] // its lead's sub-agents this turn (running and finished)
 }
 
 export interface RemoteTab {
@@ -69,6 +82,8 @@ export type ClientMessage =
   | { t: "release"; pane: string }
   | { t: "dialog"; pane: string; waitId?: string } // the dialog as its screen shows it
   | { t: "answer"; pane: string; waitId: string; n: number; seen: string } // seen: the dialog shown
+  // Stop the pane's agent mid-turn: main presses Esc there ("send" devices may; agent panes only).
+  | { t: "interrupt"; pane: string }
 
 export const SEEN_EVERY_MS = 60_000
 
@@ -93,6 +108,7 @@ export type HostMessage =
   // The pane's dialog as its screen shows it (null: none there); answerable: buttons may type.
   | { t: "dialog"; pane: string; waitId?: string; dialog: Dialog | null; answerable: boolean }
   | { t: "answered"; pane: string; waitId: string; ok: boolean; reason?: AnswerRefusal }
+  | { t: "interrupted"; pane: string; ok: boolean; reason?: InterruptRefusal }
   | { t: "locked"; reason: LockReason }
   | { t: "error"; code: string; message: string }
   | { t: "bye"; reason: ByeReason }
@@ -108,6 +124,23 @@ export type SendRefusal =
   | "empty"
   | "multiline" // several lines for a program without bracketed paste: they'd run one by one
   | "error"
+
+/** Why an interrupt wasn't pressed. */
+export type InterruptRefusal =
+  | "not-allowed" // view-only device
+  | "no-pane"
+  | "not-agent" // no agent leads the pane (Esc into a shell is a raw key)
+  | "not-working" // the agent is between turns: nothing to stop
+  | "error"
+
+/** Images a device may attach to a message: what agents read (Claude's Read takes these four). */
+export const UPLOAD_TYPES: Record<string, string> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+}
+export const UPLOAD_MAX = 10 * 1024 * 1024
 
 export const SEND_MAX = 16 * 1024
 export const SEEN_MAX = 64 * 1024 // a dialog signature: 12 body lines + 9 labels of 300, escaped
@@ -233,6 +266,10 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
         typeof m.seen === "string" &&
         m.seen.length <= SEEN_MAX
         ? { t: "answer", pane: m.pane, waitId: m.waitId, n: m.n, seen: m.seen }
+        : null
+    case "interrupt":
+      return typeof m.pane === "string" && m.pane.length <= 200
+        ? { t: "interrupt", pane: m.pane }
         : null
     case "send":
       return typeof m.pane === "string" &&

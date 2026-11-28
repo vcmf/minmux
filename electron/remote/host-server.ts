@@ -15,10 +15,12 @@ import {
   parseClientMessage,
   type HostMessage,
   type AnswerRefusal,
+  type InterruptRefusal,
   type Permission,
   type PendingState,
   type RemotePanes,
   type SessionState,
+  UPLOAD_MAX,
 } from "../../src/lib/remote-protocol"
 import {
   allowedHosts,
@@ -47,6 +49,7 @@ import { TermMirror } from "./term-mirror"
 import { parseDialog } from "../agents/answers"
 import type { ChatItem } from "../../src/lib/remote-chat"
 import { FAILED } from "./host-client"
+import { saveUpload, sweepUploads, uploadType } from "./uploads"
 
 export interface HostServerDeps {
   post: (m: FromHost) => void
@@ -255,6 +258,8 @@ export function createHostServer(d: HostServerDeps) {
     up.end()
   }
 
+  const uploading = new Set<string>() // devices with an upload in flight
+
   function readBody(req: http.IncomingMessage, max = 4096): Promise<string | null> {
     return new Promise((resolve) => {
       let size = 0
@@ -344,6 +349,37 @@ export function createHostServer(d: HostServerDeps) {
         pin,
       })
       return json(res, 200, { result })
+    }
+    if (req.method === "POST" && p === "/api/upload") {
+      // An image for a message: our own page, an approved device that may send, images only.
+      if (!fromOwnPage(req.headers)) return send(res, 403, "cross-site")
+      const a = await rpc({
+        op: "auth",
+        token: tokenCookie(req.headers, cookieName()),
+        nodeId: peer.nodeId,
+      })
+      if (a.state !== "ok") return json(res, 401, { error: "not-approved" })
+      if (a.device.permission === "view") return json(res, 403, { error: "not-allowed" })
+      const dir = config?.uploadDir
+      if (!dir) return json(res, 503, { error: "error" })
+      const type = uploadType(req.headers["content-type"])
+      if (!type) return json(res, 415, { error: "not-image" })
+      if (Number(req.headers["content-length"] ?? 0) > UPLOAD_MAX)
+        return json(res, 413, { error: "too-big" })
+      // One at a time per device: a phone attaches one picture at a time.
+      if (uploading.has(a.device.id)) return json(res, 429, { error: "busy" })
+      uploading.add(a.device.id)
+      try {
+        const r = await saveUpload(req, dir, type, UPLOAD_MAX)
+        if (!r.ok)
+          return json(res, r.reason === "too-big" ? 413 : r.reason === "not-image" ? 415 : 500, {
+            error: r.reason,
+          })
+        post({ t: "touch", deviceId: a.device.id })
+        return json(res, 200, { path: r.path })
+      } finally {
+        uploading.delete(a.device.id)
+      }
     }
     if (req.method === "GET" && p === "/hello")
       return json(res, 200, { minmux: true, v: PROTOCOL_VERSION, machine })
@@ -517,6 +553,15 @@ export function createHostServer(d: HostServerDeps) {
       for (const o of clients) if (o.deviceId === c.deviceId) o.driving.delete(m.pane)
       c.driving.add(m.pane)
       return post({ ...m, deviceId: c.deviceId, name: c.name })
+    }
+    if (m.t === "interrupt") {
+      const done = (ok: boolean, reason?: InterruptRefusal) =>
+        sendTo(c, { t: "interrupted", pane: m.pane, ok, reason })
+      if (c.permission === "view") return done(false, "not-allowed")
+      if (!panes.panes.some((p) => p.id === m.pane)) return done(false, "no-pane")
+      // Main checks the device, the pane and its agent again, and presses the key.
+      const r = await rpc({ op: "interrupt", deviceId: c.deviceId, pane: m.pane })
+      return done(r.ok, r.reason)
     }
     if (m.t === "keys") {
       if (c.permission !== "keys") return
@@ -1003,6 +1048,8 @@ export function createHostServer(d: HostServerDeps) {
     switch (m.t) {
       case "config":
         config = m.config
+        // Earlier runs' attached images, once they're a week old.
+        if (config.uploadDir) void sweepUploads(path.dirname(config.uploadDir), config.uploadDir)
         post({ t: "status", status: { state: "starting" } })
         void refresh()
         break

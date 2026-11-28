@@ -2,6 +2,7 @@
 // worker's lifecycle from settings, the approval dialog, and the renderer's IPC for Settings.
 
 import { dialog, utilityProcess, type BrowserWindow } from "electron"
+import crypto from "node:crypto"
 import path from "node:path"
 import { mergeRemoteSettings } from "../src/settings/schema"
 import { isPermission, type RemotePane, type RemotePanes } from "../src/lib/remote-protocol"
@@ -14,6 +15,7 @@ import { answerKeys, dialogSignature, parseDialog } from "./agents/answers"
 import type { TermSnapshot } from "./remote/term-mirror"
 import { ASSUMED_TURN_MS, TurnTracker } from "./remote/turns"
 import { WaitTracker } from "./remote/waits"
+import { interruptRefusal, pressInterrupt } from "./remote/interrupts"
 import { DeviceTable, PENDING_MS, type SetPinResult } from "./remote/devices"
 import { RemoteHost, type Decision, type HostProc } from "./remote/host-client"
 import { createApprovals, type ApprovalRequest } from "./remote/approvals"
@@ -62,6 +64,9 @@ export function autoPort(profile: string): number {
 }
 
 export function setupRemoteControl(deps: RemoteControlDeps) {
+  // This run's folder for images devices attach (the worker sweeps earlier runs' after a week).
+  const run = `${new Date().toISOString().slice(0, 10)}-${crypto.randomBytes(4).toString("hex")}`
+
   // The device table: read once, off main's thread, on first use.
   const store = new DeviceFile(path.join(deps.configDir(), "remote-devices.json"))
   let loading: Promise<DeviceTable> | null = null
@@ -205,6 +210,37 @@ export function setupRemoteControl(deps: RemoteControlDeps) {
       send("remote:typed", pane, name)
       return true
     },
+    // Stop: a "send" device may press the agent's interrupt key in an agent pane mid-turn, and
+    // nothing else (any other key needs "keys").
+    interrupt: async (deviceId, pane) => {
+      const t = await devices()
+      const x = lastPanes?.panes.find((p) => p.id === pane)
+      const no = interruptRefusal({
+        permission: t.permissionOf(deviceId),
+        listed: !!x,
+        agent: !!x && isAgentPane(x),
+        working: turns.turn(pane) !== "between" || waits.asking(pane),
+      })
+      if (no) return { ok: false, reason: no }
+      const agent = x?.agent ?? deps.leadOf?.(pane)?.agent
+      const r = await pressInterrupt(
+        {
+          write: (p, data) => deps.writePty?.(p, data) ?? false,
+          typed: (p, data) => localKeys(p, data),
+          screen: (p) => deps.screen?.(p) ?? Promise.resolve(undefined),
+          stopped: (p) => {
+            turns.interrupted(p)
+            askingChanged()
+          },
+        },
+        pane,
+        agent,
+      )
+      if (!r.ok) return { ok: false, reason: "error" }
+      const name = t.list().find((d) => d.id === deviceId)?.name ?? "a device"
+      send("remote:typed", pane, name)
+      return { ok: true }
+    },
     send: async (deviceId, pane, text, id) => {
       const r = await sender.send(deviceId, pane, text, id)
       if (r.ok) {
@@ -238,6 +274,7 @@ export function setupRemoteControl(deps: RemoteControlDeps) {
             port: s.port || autoPort(deps.profile),
             staticDir: path.join(deps.dir, "../renderer"),
             devUrl: deps.devUrl,
+            uploadDir: path.join(deps.configDir(), "remote-uploads", run),
           }
         : null,
     )
