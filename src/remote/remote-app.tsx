@@ -9,6 +9,7 @@ import type {
 } from "../lib/remote-protocol"
 import { PaneView } from "./pane-view"
 import { AGENT } from "./pane-lines"
+import { prStateUi } from "../lib/pane-git"
 import { PaneIcon } from "./pane-icon"
 import { useOutbox } from "./outbox"
 import { Link, type LinkState, type SocketLike } from "./connection"
@@ -330,6 +331,7 @@ function PaneList({
   open: (pane: RemotePane, back: () => void) => React.ReactNode
 }) {
   const [openId, setOpenId] = useState<string | null>(null)
+  const [folded, setFolded] = useState<Set<string>>(() => new Set())
   // The open pane as the latest list has it (its status moves); gone from the list: back to it.
   const open = openId && panes ? (panes.panes.find((p) => p.id === openId) ?? null) : null
   const groups = useMemo(
@@ -385,7 +387,20 @@ function PaneList({
 
       <div className="tree">
         {groups.map((g) => (
-          <TabGroup key={g.tab.id} tab={g.tab} panes={g.panes} open={(id) => setOpenId(id)} />
+          <TabGroup
+            key={g.tab.id}
+            tab={g.tab}
+            panes={g.panes}
+            open={(id) => setOpenId(id)}
+            shown={!folded.has(g.tab.id)}
+            toggle={() =>
+              setFolded((f) => {
+                const n = new Set(f)
+                if (!n.delete(g.tab.id)) n.add(g.tab.id)
+                return n
+              })
+            }
+          />
         ))}
       </div>
       {panes && count === 0 && <p className="dim pad">No terminals open.</p>}
@@ -399,27 +414,24 @@ const WORD: Record<RemotePane["status"], string> = {
   waiting: "needs input",
   idle: "idle",
 }
-const PR_COLOR = {
-  open: "var(--accent)",
-  draft: "var(--dim)",
-  merged: "var(--blue)",
-  closed: "var(--red)",
-}
 
 /** One tab as the desktop's sidebar shows it: its name, shell and folder, then its panes. */
 function TabGroup({
   tab,
   panes,
   open,
+  shown,
+  toggle,
 }: {
   tab: RemotePanes["tabs"][number]
   panes: RemotePane[]
   open: (id: string) => void
+  shown: boolean // the list keeps which tabs are folded (it outlives a pane screen)
+  toggle: () => void
 }) {
-  const [shown, setShown] = useState(true)
   return (
     <section className="tree-group">
-      <button className="tree-head" aria-expanded={shown} onClick={() => setShown(!shown)}>
+      <button className="tree-head" aria-expanded={shown} onClick={toggle}>
         <svg
           className="tree-caret"
           width="13"
@@ -486,7 +498,9 @@ function TabGroup({
                     <path d="M6 8.5v7M18 15.5V11a3 3 0 0 0-3-3h-4" />
                   </svg>
                   <span className="tree-pr-n">PR #{p.pr.number}</span>
-                  <span style={{ color: PR_COLOR[p.pr.state] }}>{p.pr.state}</span>
+                  <span style={{ color: `var(--${prStateUi(p.pr.state).color})` }}>
+                    {prStateUi(p.pr.state).word}
+                  </span>
                 </span>
               )}
             </span>

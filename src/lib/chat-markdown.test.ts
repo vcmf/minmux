@@ -22,6 +22,14 @@ describe("chatMarkdown", () => {
     expect(html).toContain("&lt;script&gt;")
     expect(html).not.toContain('href="javascript')
     expect(html).not.toContain('href="src/a.ts"')
+    expect(html).toContain("pic") // the image's alt text, no stray "!"
+    expect(html).not.toContain("!<a")
+  })
+
+  it("keeps an agent's single line breaks", () => {
+    expect(chatMarkdown("Files changed:\nsrc/a.ts\nsrc/b.ts")).toBe(
+      "<p>Files changed:<br>\nsrc/a.ts<br>\nsrc/b.ts</p>\n",
+    )
   })
 
   it("web links (written or bare) open outside the page", () => {

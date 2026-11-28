@@ -33,8 +33,17 @@ export interface RemotePanesInput {
   git?: (id: string) => PaneGitInfo | undefined // its branch and PR, as the sidebar has them
 }
 
+/** The start of a reply, cleaned as the sidebar cleans it (only its head is looked at: cheap). */
+const snippetOf = (m: string | undefined) => messageSnippet(m?.slice(0, 2000)).slice(0, 160)
+
 export function buildRemotePanes(i: RemotePanesInput): RemotePanes {
   const leads = paneLeads(i.agents)
+  // Each pane's lead agent's last reply, as the sidebar takes it (kept after the agent exits).
+  const replies: Record<string, string> = {}
+  for (const rid of i.agents.rootIds) {
+    const n = i.agents.nodes[rid]
+    if (n?.paneId && n.lastMessage && !n.nested) replies[n.paneId] = n.lastMessage
+  }
   const panes: RemotePane[] = []
   const tabs = i.tabs.map((tab) => {
     for (const id of allSessionIds(tab.root)) {
@@ -61,8 +70,9 @@ export function buildRemotePanes(i: RemotePanesInput): RemotePanes {
       if (color) pane.color = color
       const paste = i.paste?.(id)
       if (paste !== undefined) pane.paste = paste
-      const detail = status === "waiting" ? (s.detail ?? lead?.lastMessage) : undefined
-      if (detail) pane.detail = detail.slice(0, 200)
+      const detail =
+        status === "waiting" ? (s.detail?.slice(0, 200) ?? snippetOf(lead?.lastMessage)) : ""
+      if (detail) pane.detail = detail
       const cwd = s.remote ? s.remoteCwd : s.cwd
       if (cwd) pane.cwd = cwd
       if (!s.remote) {
@@ -73,8 +83,8 @@ export function buildRemotePanes(i: RemotePanesInput): RemotePanes {
         const where = sessionSubline(s.cwd, i.home, git?.branch)
         if (where) pane.where = where
       } else if (s.remoteCwd) pane.where = s.remoteCwd
-      const snippet = status !== "waiting" ? messageSnippet(lead?.lastMessage) : ""
-      if (snippet) pane.snippet = snippet.slice(0, 160)
+      const snippet = status !== "waiting" ? snippetOf(replies[id]) : ""
+      if (snippet) pane.snippet = snippet
       panes.push(pane)
     }
     const focused = i.sessions[tab.activeSessionId]

@@ -120,6 +120,24 @@ describe("buildRemotePanes", () => {
       started: () => true,
     })
     expect(r.panes[0]!.snippet).toBe("Done All 412 tests pass.")
+    // Waiting with no notification text: its last reply, cleaned the same way.
+    const waiting = buildRemotePanes({
+      tabs: [tab("t1", makeLeaf("p1", "a"), "a")],
+      sessions: { a: session("a") },
+      agents: graph([
+        { event: "SessionStart", sessionId: "s1", paneId: "a", cwd: "/Users/me/a" },
+        {
+          event: "Stop",
+          sessionId: "s1",
+          paneId: "a",
+          message: "## Summary\n\n**All** `412` pass",
+        },
+        { event: "Notification", sessionId: "s1", paneId: "a" }, // waiting, no text of its own
+      ]),
+      home: "/Users/me",
+      started: () => true,
+    })
+    expect(waiting.panes[0]).toMatchObject({ status: "waiting", detail: "Summary All 412 pass" })
   })
 
   it("marks ssh panes and skips ids without a session", () => {

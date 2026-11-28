@@ -174,6 +174,25 @@ describe("RemoteApp", () => {
     expect(screen.getByText("running")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: /main • ~\/term/ }))
     expect(screen.queryByText("tailscale")).toBeNull()
+    // Folded stays folded across a pane screen.
+    ws.recv({
+      t: "panes",
+      panes: {
+        tabs: [
+          { id: "t1", title: "minmux", sub: "main • ~/term" },
+          { id: "t2", title: "other" },
+        ],
+        panes: [
+          { id: "x", tab: "t1", title: "tailscale", kind: "shell", status: "idle", started: true },
+          { id: "y", tab: "t2", title: "logs", kind: "shell", status: "idle", started: true },
+        ],
+        stale: false,
+      },
+    })
+    fireEvent.click(await screen.findByText("logs"))
+    fireEvent.click(screen.getByLabelText("Back to panes"))
+    expect(screen.getByText("logs")).toBeInTheDocument()
+    expect(screen.queryByText("tailscale")).toBeNull()
   })
 
   it("no card for an agent only waiting for the next message", async () => {
