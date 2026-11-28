@@ -7,6 +7,7 @@ import { TerminalManager } from "../terminal/terminal-manager"
 import { allSessionIds } from "../lib/pane-tree"
 import { resetStore, testHost, testShell } from "../test/helpers"
 import { hostShellOption } from "../lib/ssh-hosts-ui"
+import type { ShellOption } from "../types"
 
 const st = () => useStore.getState()
 
@@ -279,18 +280,35 @@ describe("TopBar — host colour on the tab", () => {
 
 describe("TopBar — tabs spanning hosts", () => {
   it("shows the +N in its own span (it survives the title's ellipsis)", () => {
-    st().newTab(hostShellOption(testHost("prod-db-replica-eu-west-1")))
-    st().splitWith("row", hostShellOption(testHost("staging")))
+    legacyMixedTab(
+      hostShellOption(testHost("prod-db-replica-eu-west-1")),
+      hostShellOption(testHost("staging")),
+    )
     render(<TopBar />)
     expect(document.querySelector(".tab-title")!.textContent).toBe("staging")
     expect(document.querySelector(".tab-more")!.textContent).toBe("+1")
   })
 })
 
+/** A tab spanning machines, as saved before a tab held one machine's terminals (lib/origin). */
+function legacyMixedTab(a: ShellOption, b: ShellOption) {
+  st().newTab(a)
+  st().newTab(b)
+  const [t1, t2] = st().tabs
+  useStore.setState({
+    tabs: [
+      {
+        ...t2!,
+        root: { type: "split", id: "s", direction: "row", children: [t1!.root, t2!.root] },
+      },
+    ],
+    activeTabId: t2!.id,
+  })
+}
+
 describe("TopBar — renaming a tab that spans hosts", () => {
   it("pre-fills the name only, so a plain blur can't pin the live +N", () => {
-    st().newTab(hostShellOption(testHost("gpu")))
-    st().splitWith("row", testShell)
+    legacyMixedTab(hostShellOption(testHost("gpu")), testShell)
     render(<TopBar />)
     fireEvent.doubleClick(document.querySelector(".tab")!)
     const input = document.querySelector(".tab-rename") as HTMLInputElement

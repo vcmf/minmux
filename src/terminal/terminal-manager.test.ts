@@ -1417,7 +1417,8 @@ describe("TerminalManager — a remote surface (another minmux's pane)", () => {
     st().newTab(testShell)
     const tab = st().tabs[0]!
     st().openPeer({ key: "linux:7420", pane: "p9", machine: "linux" }, "zsh")
-    const id = st().tabs.find((t) => t.id === tab.id)!.activeEntryId
+    expect(st().activeTabId).not.toBe(tab.id) // a tab of its own (one machine per tab)
+    const id = st().tabs.find((t) => t.id === st().activeTabId)!.activeEntryId
     let pinned: ((c: number, r: number) => void) | undefined
     vi.mocked(ipc.onPtyPinned).mockImplementation((_id, cb) => ((pinned = cb), () => {}))
     TerminalManager.ensureRunning(st().sessions[id] as Session)
@@ -1442,7 +1443,7 @@ describe("TerminalManager — a remote surface (another minmux's pane)", () => {
     TerminalManager.ensureRunning(st().sessions[local] as Session)
     const localTerm = terms[terms.length - 1]!
     st().openPeer({ key: "linux:7420", pane: "p9", machine: "linux" }, "zsh")
-    const id = st().tabs[0]!.activeEntryId
+    const id = st().tabs.find((t) => t.id === st().activeTabId)!.activeEntryId
     let data: ((d: string) => void) | undefined
     vi.mocked(ipc.onPtyData).mockImplementation((sid, cb) =>
       sid === id ? ((data = cb), () => {}) : () => {},
@@ -1504,7 +1505,7 @@ describe("TerminalManager — sized by another machine", () => {
   it("a remote surface in use asks for the grid its box fits", async () => {
     st().newTab(testShell)
     st().openPeer({ key: "linux:7420", pane: "p9", machine: "linux" }, "zsh")
-    const id = st().tabs[0]!.activeEntryId
+    const id = st().tabs.find((t) => t.id === st().activeTabId)!.activeEntryId
     let pinned: ((c: number, r: number) => void) | undefined
     vi.mocked(ipc.onPtyPinned).mockImplementation((_id, cb) => ((pinned = cb), () => {}))
     TerminalManager.ensureRunning(st().sessions[id] as Session)
