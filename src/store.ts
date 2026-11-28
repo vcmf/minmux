@@ -2,7 +2,7 @@ import { create, type StateCreator } from "zustand"
 import { leavingView, withView, withoutView, type ViewKind } from "./lib/view-tabs"
 import { moveTo } from "./lib/tab-order"
 import { moveTerminal as moveTerminalPure, type GroupDrop } from "./lib/group-move"
-import { fits, fitsTab, sessionOrigin } from "./lib/origin"
+import { fits, fitsTab, sessionOrigin, shellOrigin } from "./lib/origin"
 import type { PeerRef, Session, ShellOption, SshHost, Tab } from "./types"
 import type { PrRef } from "./lib/pr-detail"
 import {
@@ -1205,9 +1205,8 @@ export const useStore = create<AppState>()(
         // Inherit the source pane's shell + cwd (WSL → WSL), not the list's first entry.
         const src = state.sessions[tab.activeSessionId]
         // A focused folder: a terminal in that folder (newTerminalSource).
-        // Another minmux's pane focused: nothing starts on that machine yet (a focused folder in
-        // that tab still opens a local terminal, in a tab of its own).
-        if (state.sessions[tab.activeEntryId]?.peer) return {}
+        // (another minmux's pane focused: nothing starts over there, so a local terminal opens
+        // in a tab of its own: addTerminal)
         const from = newTerminalSource(state, tab, fallback)
         if (!from) return {}
         const { shell, cwd } = from
@@ -1242,9 +1241,11 @@ export const useStore = create<AppState>()(
         const tab = state.tabs.find((t) => allSessionIds(t.root).includes(paneId))
         const shell = localShellFor(state, state.sessions[paneId])
         if (!tab || !shell) return {}
-        // Split the pane holding it — as shown (no surface swap), not marked seen itself.
+        // Split the pane holding it — as shown (no surface swap), not marked seen itself. (On
+        // another machine than that tab's, it opens a tab of its own: that tab's focus stays.)
+        const here = fits(tab, state.sessions, shellOrigin(shell))
         const tabs = state.tabs.map((t) =>
-          t.id === tab.id ? withFocus(t, paneId, t.root, false) : t,
+          here && t.id === tab.id ? withFocus(t, paneId, t.root, false) : t,
         )
         const at = { ...state, activeTabId: tab.id, tabs }
         return { activeTabId: tab.id, ...splitActivePane(at, { shell, cwd, direction: "row" }) }
@@ -1262,7 +1263,6 @@ export const useStore = create<AppState>()(
         const pane = findPane(tab.root, tab.activeEntryId) // the focused pane
         if (!pane) return {}
         const src = state.sessions[tab.activeSessionId]
-        if (state.sessions[tab.activeEntryId]?.peer) return {} // nothing starts over there yet
         const from = newTerminalSource(state, tab, fallback) // in the focused folder, if any
         if (!from) return {}
         const { shell, cwd } = from
@@ -1425,6 +1425,8 @@ export const useStore = create<AppState>()(
     requestCloseTerminal: (tabId, sessionId) => {
       const s = get()
       const session = s.sessions[sessionId]
+      // Another minmux's pane: closing only stops showing it here (it keeps running there).
+      if (session?.peer) return s.closeSurface(tabId, sessionId)
       const [t] = terminalStates(s, [sessionId])
       if (!session || !t) return
       const ask = terminalCloseConfirm(tabId, displaySessionTitle(session, s.home), t)

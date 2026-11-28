@@ -89,6 +89,9 @@ export function useTabDrag(
       return axis === "x" ? { left: r.left, width: r.width } : { left: r.top, width: r.height }
     })
     const index = insertIndex(rects, axis === "x" ? e.clientX : e.clientY)
+    // Either side of the dragged row itself: nothing to do (its tab-bar neighbours may differ).
+    const from = els.findIndex((el) => el.dataset.tabDrag === dragId.current)
+    if (from >= 0 && (index === from || index === from + 1)) return { index: -1, offset: -1 }
     const global = globalIndex(els, index)
     // Dropping where it already is changes nothing: no line there (index -1: nothing to do).
     const all = useStore.getState().tabs
@@ -123,6 +126,9 @@ export function useTabDrag(
     return i < 0 ? all.length : i + 1
   }
 
+  // Rows the list shows but doesn't order (the sidebar's Remote section): no drop there.
+  const offList = (e: DragEvent) => !!(e.target as Element | null)?.closest?.("[data-tab-drag-off]")
+
   const isTabDrag = (e: DragEvent) => e.dataTransfer.types.includes(TAB_DRAG_TYPE)
   const isSurfaceDrag = (e: DragEvent) => {
     const d = useStore.getState().dragging
@@ -136,7 +142,7 @@ export function useTabDrag(
   /** Where a dragged terminal would land: a group's middle (join) or a gap (a new group). */
   const locateSurface = (e: DragEvent): { drop: GroupDrop; offset: number } | null => {
     const list = listRef.current
-    if (!list) return null
+    if (!list || offList(e)) return null
     const pos = axis === "x" ? e.clientX : e.clientY
     for (const el of items()) {
       const r = el.getBoundingClientRect()
@@ -234,6 +240,7 @@ export function useTabDrag(
       e.preventDefault()
       e.dataTransfer.dropEffect = "move"
       autoScroll(e)
+      if (offList(e)) return setTarget(null)
       const t = locate(e)
       if (t && (t.index !== target?.index || t.offset !== target?.offset)) setTarget(t)
     },
@@ -263,7 +270,7 @@ export function useTabDrag(
       if (!isTabDrag(e)) return
       e.preventDefault()
       const id = e.dataTransfer.getData(TAB_DRAG_TYPE)
-      const t = locate(e)
+      const t = offList(e) ? null : locate(e)
       if (id && t && t.index >= 0) useStore.getState().moveTab(id, t.index)
       reset()
     },

@@ -183,17 +183,18 @@ export function RemoteSection({
     }
     return m
   }, [tabs, sessions])
+  // While looking (and open), main's live list; otherwise only machines you follow panes of (the
+  // last list would freeze: nothing updates it then).
+  const listing = look && open
   const peerMachines = useMemo(() => {
-    const out: { key: string; label: string; m?: MachineView }[] = machines.map((m) => ({
-      key: m.key,
-      label: m.label,
-      m,
-    }))
+    const out: { key: string; label: string; m?: MachineView }[] = (listing ? machines : []).map(
+      (m) => ({ key: m.key, label: m.label, m }),
+    )
     for (const s of Object.values(sessions))
       if (s.peer && !out.some((x) => x.key === s.peer!.key))
         out.push({ key: s.peer.key, label: s.peer.machine })
     return out
-  }, [machines, sessions])
+  }, [machines, sessions, listing])
 
   // Looking for the other minmux costs a background process probing the tailnet: only once
   // asked for, and while the section is open (not on every scroll past it).
@@ -211,12 +212,18 @@ export function RemoteSection({
     0,
   )
   // Terminals waiting on you in other machines' tabs: counted so a folded section still says so.
+  // (each once: a remote pane is counted from what its machine reports, an ssh password prompt
+  // by the ssh summary above)
   const waitingHere = useStore((s) =>
     s.tabs.reduce(
       (n, t) =>
         tabOrigin(t, s.sessions) === "local"
           ? n
-          : n + allSessionIds(t.root).filter((id) => s.sessions[id]?.status === "attention").length,
+          : n +
+            allSessionIds(t.root).filter((id) => {
+              const x = s.sessions[id]
+              return x?.status === "attention" && !x.peer && s.remotePhase[id] !== "prompt"
+            }).length,
       0,
     ),
   )
@@ -248,7 +255,7 @@ export function RemoteSection({
 
   return (
     <>
-      <div ref={header} className={`remote-head${view.stuck ? " stuck" : ""}`}>
+      <div ref={header} className={`remote-head${view.stuck ? " stuck" : ""}`} data-tab-drag-off>
         <button className="tree-caret tree-icon" onClick={toggle} aria-label="Fold Remote">
           {open ? <CaretDown size={13} /> : <CaretRight size={13} />}
         </button>
@@ -289,7 +296,7 @@ export function RemoteSection({
       </div>
       {/* Where the header's bottom sits in the list: below the edge, the header floats there. */}
       <div ref={view.sentinel} className="remote-sentinel" aria-hidden />
-      <div className="remote-body">
+      <div className="remote-body" data-tab-drag-off>
         {open && (
           <>
             <UsingThis />

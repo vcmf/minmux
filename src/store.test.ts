@@ -2084,12 +2084,27 @@ describe("store — one machine per tab", () => {
     expect(allEntryIds(activeTab().root)).toHaveLength(2)
   })
 
-  it("nothing new starts in another minmux's tab (no split, no new surface)", () => {
+  it("split or new terminal on another minmux's pane opens a local one in a tab of its own", () => {
     st().openPeer(peer, "api")
-    const before = st().tabs
+    const peerTab = activeTab()
     st().splitActive("row")
+    expect(st().tabs).toHaveLength(2)
+    expect(allEntryIds(st().tabs.find((t) => t.id === peerTab.id)!.root)).toHaveLength(1)
+    expect(st().sessions[activeTab().activeSessionId]!.peer).toBeUndefined()
+    st().setActiveTab(peerTab.id)
     st().newSurface()
-    expect(st().tabs).toBe(before)
+    expect(st().tabs).toHaveLength(3)
+  })
+
+  it("closing a followed remote pane never asks, even mid-command (it keeps running there)", () => {
+    st().openPeer(peer, "api")
+    const id = activeTab().activeSessionId
+    useStore.setState((s) => ({
+      sessions: { ...s.sessions, [id]: { ...s.sessions[id]!, running: true } },
+    }))
+    st().requestCloseTerminal(activeTab().id, id)
+    expect(st().closeConfirm).toBeNull()
+    expect(st().sessions[id]).toBeUndefined()
   })
 
   it("a terminal for a folder focused in another machine's tab opens in a tab of its own", () => {

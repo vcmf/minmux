@@ -219,13 +219,16 @@ describe("Remote, the sidebar's last section", () => {
     expect(within(body()).queryByTitle("Split right on prod")).toBeNull()
   })
 
-  it("looking for other machines can be stopped again", () => {
+  it("looking for other machines can be stopped again (its last list goes with it)", () => {
+    useMachines.getState().set([mini()])
     render(<Sidebar />)
+    expect(screen.getByText("TAILSCALE")).toBeInTheDocument()
     expect(ipc.machinesList).toHaveBeenLastCalledWith(true)
     fireEvent.click(screen.getByText("Stop looking for other machines"))
     expect(ipc.machinesList).toHaveBeenLastCalledWith(false)
     expect(localStorage.getItem("minmux.machines.open")).toBe("0")
     expect(screen.getByText("Find minmux on my other machines…")).toBeInTheDocument()
+    expect(screen.queryByText("TAILSCALE")).toBeNull() // no frozen list
   })
 
   it("a host gone from ~/.ssh/config keeps its tabs listed, with nothing to start on it", () => {

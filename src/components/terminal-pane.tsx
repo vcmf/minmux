@@ -154,9 +154,6 @@ export function TerminalPane({ pane, tabId }: { pane: PaneLeaf; tabId: string })
   }
 
   // Header actions act on THIS pane: focus it first, then split / add a surface.
-  // Another minmux's pane shows here: nothing new starts on that machine yet (one machine per tab).
-  const peerHere = !!session?.peer
-  const peerNote = `Nothing can start on ${session?.peer?.machine ?? "that machine"} from here yet`
   const split = (direction: "row" | "column") => {
     const store = useStore.getState()
     store.setActivePane(tabId, visibleNow())
@@ -600,9 +597,8 @@ export function TerminalPane({ pane, tabId }: { pane: PaneLeaf; tabId: string })
         <button
           className="iconbtn"
           style={{ width: 22, height: 22 }}
-          title={peerHere ? peerNote : `New terminal (${newSurfaceKey})`}
-          aria-label={peerHere ? peerNote : `New terminal (${newSurfaceKey})`}
-          disabled={peerHere}
+          title={`New terminal (${newSurfaceKey})`}
+          aria-label={`New terminal (${newSurfaceKey})`}
           onMouseDown={(e) => {
             e.stopPropagation()
             if (e.button === 0) addSurface()
@@ -614,9 +610,7 @@ export function TerminalPane({ pane, tabId }: { pane: PaneLeaf; tabId: string })
         <button
           className="iconbtn"
           style={{ width: 22, height: 22 }}
-          title={peerHere ? peerNote : "Split right"}
-          aria-label={peerHere ? peerNote : "Split right"}
-          disabled={peerHere}
+          title="Split right"
           onMouseDown={(e) => {
             e.stopPropagation()
             split("row")
@@ -627,9 +621,7 @@ export function TerminalPane({ pane, tabId }: { pane: PaneLeaf; tabId: string })
         <button
           className="iconbtn"
           style={{ width: 22, height: 22 }}
-          title={peerHere ? peerNote : "Split down"}
-          aria-label={peerHere ? peerNote : "Split down"}
-          disabled={peerHere}
+          title="Split down"
           onMouseDown={(e) => {
             e.stopPropagation()
             split("column")
