@@ -475,6 +475,33 @@ matrix, apart from the renderer's reducer and its known flaw. Main feeds it ever
   `snippet`, `pr`; `RemoteTab.sub`). Not on the phone (yet): the sidebar's lines for the folder
   an agent works in when it isn't the shell's ("in …", "edits …") and their PRs.
 
+## Remote in the sidebar (2026-11-28)
+
+The desktop sidebar is one scrolling list: **Sessions** (this computer's tabs), then **Remote**
+(every other machine). Remote's header is `position: sticky; bottom: 0` inside the list: while
+the section is below the fold it floats on the list's bottom edge, and once scrolled to (or
+clicked) it sits in place, the list simply continuing. It shows how many machines, the live /
+connecting / needs-you / down dots, and the find-a-host and ssh-config buttons.
+
+- Under Remote, each machine with a badge saying how it's reached: **SSH** (a globe, in the
+  host's colour) or **TAILSCALE** (a blue monitor, another minmux).
+- An ssh host lists this window's own tabs on it, exactly as Sessions shows a tab. In the
+  sidebar only Sessions' tabs reorder by dragging; a machine's tabs reorder in the tab bar.
+- Another minmux lists its tabs (as that machine reports them), each with the panes you
+  **follow** (opened here); "Show all N panes" lists the rest, and opening one follows it. A
+  followed pane that machine doesn't list now (not reachable) still leads back to its tab.
+- Looking for other minmux (the remote-client worker probing the tailnet) is opt-in ("Find
+  minmux on my other machines…", remembered under the old toggle's key), then runs while the
+  section is open; scrolling never switches it.
+- **One machine per tab** (`lib/origin`): a tab holds terminals of one origin, `local`,
+  `ssh:<host>` or `peer:<machine>`; folder and file entries are views and go anywhere. One
+  rule (`fits`) decides, and every new terminal joins a tab through the store's `addTerminal`. A drop
+  into another machine's tab is refused (no drop hint either). A split or an opened host,
+  folder or remote pane whose machine differs from the focused tab's opens a tab of its own.
+  Nothing starts on another minmux from here (no "start a pane over there" yet): a split or new
+  terminal on its pane opens a local terminal, in a tab of its own. A tab
+  saved before this rule keeps its mix and lists under its first terminal's machine.
+
 ## HTTPS and notifications (step 6)
 
 - **Use HTTPS**: `tailscale serve --bg` forwarding to a **unix socket** with 0600 permissions (or,

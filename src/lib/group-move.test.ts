@@ -113,3 +113,14 @@ describe("tabOf", () => {
     expect(tabOf(tabs(), "nope")).toBeUndefined()
   })
 })
+
+describe("moveTerminal — one machine per group", () => {
+  // b1 runs on another machine than A's and C's terminals.
+  const fits = (id: string, t: Tab) => (id === "b1") === (t.id === "B")
+  it("refuses joining or dropping into a group of another machine; a new group is fine", () => {
+    expect(canDrop(tabs(), "a2", { kind: "join", tabId: "B" }, fits)).toBe(false)
+    expect(moveTerminal(tabs(), "a2", { kind: "join", tabId: "B" }, ids, fits)).toBeNull()
+    expect(canDrop(tabs(), "a2", { kind: "join", tabId: "C" }, fits)).toBe(true)
+    expect(canDrop(tabs(), "a2", { kind: "new", insertAt: 3 }, fits)).toBe(true)
+  })
+})

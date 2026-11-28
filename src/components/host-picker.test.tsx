@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
+import { hostShellOption } from "../lib/ssh-hosts-ui"
 import { HostPicker } from "./host-picker"
 import { useStore } from "../store"
 import { ipc } from "../lib/ipc"
@@ -55,10 +56,10 @@ describe("HostPicker", () => {
     expect(st().sshRecent).toEqual(["native:beta"])
   })
 
-  it("⌥⏎ splits right, ⇧⏎ splits down, on the highlighted host", () => {
+  it("⌥⏎ splits right, ⇧⏎ splits down, on the highlighted host (beside a pane of that host)", () => {
     st().setShells([testShell])
-    st().newTab(testShell)
     st().setSshHosts([testHost("alpha"), testHost("beta")])
+    st().newTab(hostShellOption(testHost("beta")))
     const { unmount } = render(<HostPicker />)
     fireEvent.keyDown(input(), { key: "ArrowDown" }) // → beta
     fireEvent.keyDown(input(), { key: "Enter", altKey: true })
@@ -68,8 +69,10 @@ describe("HostPicker", () => {
     unmount()
     useStore.setState({ hostPickerOpen: true })
     render(<HostPicker />)
-    fireEvent.keyDown(input(), { key: "Enter", shiftKey: true })
-    expect(st().sessions[st().tabs[0]!.activeSessionId]!.remote).toBeDefined()
+    fireEvent.change(input(), { target: { value: "alpha" } })
+    fireEvent.keyDown(input(), { key: "Enter", shiftKey: true }) // another host
+    expect(st().tabs).toHaveLength(2) // a tab of its own, never beside beta's panes
+    expect(st().sessions[st().tabs[1]!.activeSessionId]!.remote?.hostId).toBe("native:alpha")
   })
 
   it("Esc closes; nothing opens", () => {
