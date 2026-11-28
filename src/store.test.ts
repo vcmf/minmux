@@ -2105,6 +2105,15 @@ describe("store — one machine per tab", () => {
     expect(st().sessions[activeTab().activeSessionId]!.peer).toBeUndefined()
   })
 
+  it("closing another minmux's panes never warns about stopping processes (they keep running)", () => {
+    st().openPeer(peer, "api")
+    st().openPeer({ ...peer, pane: "x2" }, "web")
+    const tab = activeTab()
+    st().requestCloseTab(tab.id)
+    expect(st().closeConfirm).toBeNull()
+    expect(st().tabs).toHaveLength(0)
+  })
+
   it("a terminal can't be dropped into another machine's tab", () => {
     st().newTab(shell)
     const local = activeTab().activeSessionId

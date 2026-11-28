@@ -139,7 +139,11 @@ describe("Remote, the sidebar's last section", () => {
     render(<Sidebar />)
     expect(within(body()).getAllByText("refactor auth")).toHaveLength(1)
     expect(within(body()).getByText("notes")).toBeInTheDocument()
-    fireEvent.click(within(body()).getAllByLabelText("Close terminal")[0]!)
+    // Only stops showing it here: it keeps running on its machine (no warning about processes).
+    fireEvent.click(
+      within(body()).getByLabelText("Stop showing it here (it keeps running on mini)"),
+    )
+    expect(st().closeConfirm).toBeNull()
     expect(Object.values(st().sessions).some((x) => x.peer)).toBe(false)
   })
 
@@ -188,6 +192,25 @@ describe("Remote, the sidebar's last section", () => {
     expect(st().sessions[sid]!.title).toBe("terminal · mini")
     act(() => st().openFolder("/Users/me/notes"))
     expect(within(body()).getByText("notes")).toBeInTheDocument()
+  })
+
+  it("a hidden host keeps its open tabs listed, with nothing to start on it", () => {
+    st().setSshHosts([{ ...testHost("prod"), hidden: true }])
+    st().newTab(hostShellOption(testHost("prod")))
+    render(<Sidebar />)
+    expect(
+      within(body()).getByTitle("prod is hidden: show it again from All hosts…"),
+    ).toBeDisabled()
+    expect(within(body()).queryByTitle("Split right on prod")).toBeNull()
+  })
+
+  it("looking for other machines can be stopped again", () => {
+    render(<Sidebar />)
+    expect(ipc.machinesList).toHaveBeenLastCalledWith(true)
+    fireEvent.click(screen.getByText("Stop looking for other machines"))
+    expect(ipc.machinesList).toHaveBeenLastCalledWith(false)
+    expect(localStorage.getItem("minmux.machines.open")).toBe("0")
+    expect(screen.getByText("Find minmux on my other machines…")).toBeInTheDocument()
   })
 
   it("a host gone from ~/.ssh/config keeps its tabs listed, with nothing to start on it", () => {

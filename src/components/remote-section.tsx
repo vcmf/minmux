@@ -75,7 +75,7 @@ const writeLook = (v: boolean) => {
 
 /** Whether Remote's header floats at the bottom of the list (the section below the fold). */
 function useStuck() {
-  const sentinel = useRef<HTMLDivElement>(null) // where the header sits in the list
+  const sentinel = useRef<HTMLDivElement>(null) // right after the header, in the list's flow
   const [stuck, setStuck] = useState(false)
   useEffect(() => {
     const root = sentinel.current?.parentElement
@@ -152,17 +152,19 @@ export function RemoteSection({
   // A host with tabs open still lists them when it's hidden (its own record) or gone from
   // ~/.ssh/config (its saved label; nothing new can start on it then).
   const sshMachines = useMemo(() => {
-    const out: { host: SshHost; missing?: boolean }[] = shownHosts.map((host) => ({ host }))
+    const out: { host: SshHost; missing?: "hidden" | "gone" }[] = shownHosts.map((host) => ({
+      host,
+    }))
     for (const s of Object.values(sessions)) {
       const r = s.remote
       if (!r || s.peer || out.some((x) => x.host.hostId === r.hostId)) continue
       const known = hosts.find((h) => h.hostId === r.hostId)
       out.push(
         known
-          ? { host: known }
+          ? { host: known, missing: known.hidden ? ("hidden" as const) : undefined }
           : {
               host: { hostId: r.hostId, label: r.label, target: r.target, env: r.env },
-              missing: true,
+              missing: "gone" as const,
             },
       )
     }
@@ -222,7 +224,6 @@ export function RemoteSection({
 
   return (
     <>
-      <div ref={view.sentinel} className="remote-sentinel" aria-hidden />
       <div ref={header} className={`remote-head${view.stuck ? " stuck" : ""}`}>
         <button className="tree-caret tree-icon" onClick={toggle} aria-label="Fold Remote">
           {open ? <CaretDown size={13} /> : <CaretRight size={13} />}
@@ -262,6 +263,8 @@ export function RemoteSection({
           </button>
         </span>
       </div>
+      {/* Where the header's bottom sits in the list: below the edge, the header floats there. */}
+      <div ref={view.sentinel} className="remote-sentinel" aria-hidden />
       <div className="remote-body">
         {open && (
           <>
@@ -297,11 +300,22 @@ export function RemoteSection({
               peers={peerMachines.length}
             />
             {look ? (
-              peerMachines.length === 0 && (
-                <div className="remote-group machine-empty">
-                  Looking for minmux on your other Tailscale machines…
-                </div>
-              )
+              <>
+                {peerMachines.length === 0 && (
+                  <div className="remote-group machine-empty">
+                    Looking for minmux on your other Tailscale machines…
+                  </div>
+                )}
+                <button
+                  className="remote-all"
+                  onClick={() => {
+                    setLook(false)
+                    writeLook(false)
+                  }}
+                >
+                  Stop looking for other machines
+                </button>
+              </>
             ) : (
               <button
                 className="remote-all"
@@ -382,7 +396,7 @@ function SshMachine({
   renderTab,
 }: {
   host: SshHost
-  missing?: boolean // gone from ~/.ssh/config: its tabs stay, nothing new starts on it
+  missing?: "hidden" | "gone" // hidden, or gone from ~/.ssh/config: its tabs stay, nothing starts
   tabs: Tab[]
   renderTab: (tab: Tab, depth?: number, skip?: (entryId: string) => boolean) => ReactNode
 }) {
@@ -420,11 +434,13 @@ function SshMachine({
         <button
           className="remote-open"
           title={
-            missing
+            missing === "gone"
               ? `${host.label} is no longer in ~/.ssh/config`
-              : `Open a terminal on ${host.label}`
+              : missing === "hidden"
+                ? `${host.label} is hidden: show it again from All hosts…`
+                : `Open a terminal on ${host.label}`
           }
-          disabled={missing}
+          disabled={!!missing}
           onClick={() => open("tab")}
         >
           <span className="tree-icon">
@@ -597,6 +613,7 @@ function PeerMachine({
                   key={p.id}
                   pane={p}
                   session={followed.get(p.id)}
+                  machine={label}
                   disabled={!p.started || !live}
                   onOpen={() => open(p)}
                 />
@@ -629,11 +646,13 @@ function PeerMachine({
 function PeerRow({
   pane,
   session,
+  machine,
   disabled,
   onOpen,
 }: {
   pane: RemotePane
   session?: string
+  machine: string
   disabled: boolean
   onOpen: () => void
 }) {
@@ -662,7 +681,15 @@ function PeerRow({
       <button
         className="remote-open"
         disabled={disabled && !session}
-        title={session ? "Show it" : "Open it here"}
+        title={
+          session
+            ? "Show it"
+            : disabled
+              ? pane.started
+                ? "Not reachable now"
+                : "Not started on that computer yet"
+              : "Open it here"
+        }
         onClick={onOpen}
       >
         <span className="tree-icon">
@@ -684,7 +711,10 @@ function PeerRow({
       </button>
       {session ? (
         <>
-          <RowClose title="Close terminal" onClose={() => closeSession(session)} />
+          <RowClose
+            title={`Stop showing it here (it keeps running on ${machine})`}
+            onClose={() => closeSession(session)}
+          />
           {st.word && (
             <span className="tree-meta" style={{ color: `var(--${st.dot})` }}>
               {st.word}

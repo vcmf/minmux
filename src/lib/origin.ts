@@ -46,3 +46,14 @@ export function fitsTab(id: string, tab: Tab, sessions: Record<string, Session>)
   const others = allSessionIds(tab.root).flatMap((x) => (sessions[x] ? [sessions[x]!] : []))
   return others.length === 0 || others.some((o) => sessionOrigin(o) === mine)
 }
+
+/** May a new terminal of `origin` go beside the tab's focus? Its machine's tab, or one with no
+ *  terminal yet (a folder or file: views go anywhere, so the terminal may join them). */
+export function acceptsOrigin(
+  tab: Tab,
+  sessions: Record<string, Session>,
+  origin: Origin,
+): boolean {
+  if (!allSessionIds(tab.root).some((id) => sessions[id])) return true
+  return focusOrigin(tab, sessions) === origin
+}

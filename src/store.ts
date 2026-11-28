@@ -2,7 +2,7 @@ import { create, type StateCreator } from "zustand"
 import { leavingView, withView, withoutView, type ViewKind } from "./lib/view-tabs"
 import { moveTo } from "./lib/tab-order"
 import { moveTerminal as moveTerminalPure, type GroupDrop } from "./lib/group-move"
-import { fitsTab, focusOrigin, sessionOrigin, shellOrigin } from "./lib/origin"
+import { acceptsOrigin, fitsTab, sessionOrigin, shellOrigin } from "./lib/origin"
 import type { PeerRef, Session, ShellOption, SshHost, Tab } from "./types"
 import type { PrRef } from "./lib/pr-detail"
 import {
@@ -442,7 +442,7 @@ function splitActivePane(
   if (!tab) return {}
   const session = makeSession(opts.shell, opts.cwd, opts.reopen)
   // A terminal on another machine than the focused one's: a tab of its own, never a split.
-  if (shellOrigin(opts.shell) !== focusOrigin(tab, state.sessions)) return ownTab(state, session)
+  if (!acceptsOrigin(tab, state.sessions, shellOrigin(opts.shell))) return ownTab(state, session)
   // Beside the focused entry's pane.
   const root = splitNode(tab.root, tab.activeEntryId, opts.direction, session.id, newId(), newId())
   return {
@@ -1266,7 +1266,7 @@ export const useStore = create<AppState>()(
         const { shell, cwd } = from
         const session = makeSession(shell, cwd, shell.remote ? reopenFor(src) : undefined)
         // Another machine than the focused terminal's (a local folder in an ssh tab): its own tab.
-        if (shellOrigin(shell) !== focusOrigin(tab, state.sessions)) {
+        if (!acceptsOrigin(tab, state.sessions, shellOrigin(shell))) {
           const next = ownTab(state, session)
           return { ...next, ...hintFor(state, shell, next) }
         }
@@ -1305,7 +1305,7 @@ export const useStore = create<AppState>()(
         const sessions = { ...state.sessions, [session.id]: session }
         // Into the focused tab only when it's that machine's; else a tab of its own (lib/origin).
         const pane = active && findPane(active.root, active.activeEntryId)
-        if (active && pane && focusOrigin(active, state.sessions) === sessionOrigin(session)) {
+        if (active && pane && acceptsOrigin(active, state.sessions, sessionOrigin(session))) {
           const root = addSurface(active.root, pane.id, session.id)
           return {
             sessions,
@@ -1376,7 +1376,9 @@ export const useStore = create<AppState>()(
       const tab = get().tabs.find((t) => t.id === tabId)
       const pane = tab && findPaneById(tab.root, paneId)
       if (!pane) return
-      const ids = paneSessionIds(pane)
+      // Another minmux's panes are views here, like folders: closing one only stops showing it
+      // (it keeps running on its machine), so nothing to warn about.
+      const ids = paneSessionIds(pane).filter((id) => !get().sessions[id]?.peer)
       // Its only entry an unsaved file: that file's own question (Save / Don't save / Cancel).
       const only = pane.entryIds.length === 1 ? pane.entryIds[0]! : ""
       if (only && !isTerminalEntry(only) && edits.isUnsaved(only))
@@ -1415,13 +1417,11 @@ export const useStore = create<AppState>()(
           return get().requestCloseEntry(tabId, only)
       }
       const title = tabTitle(tab, s.sessions, s.home)
-      const unsaved = unsavedCloseConfirm(
-        tabId,
-        unsavedNames(allEntryIds(tab.root)),
-        allSessionIds(tab.root).length,
-      )
+      // Processes that closing stops: never another minmux's panes (they keep running there).
+      const ids = allSessionIds(tab.root).filter((id) => !s.sessions[id]?.peer)
+      const unsaved = unsavedCloseConfirm(tabId, unsavedNames(allEntryIds(tab.root)), ids.length)
       if (unsaved) return set({ closeConfirm: unsaved })
-      const ask = tabCloseConfirm(tabId, title, terminalStates(s, allSessionIds(tab.root)))
+      const ask = tabCloseConfirm(tabId, title, terminalStates(s, ids))
       if (ask) set({ closeConfirm: ask })
       else s.closeTab(tabId)
     },

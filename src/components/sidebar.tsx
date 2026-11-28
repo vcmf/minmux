@@ -514,7 +514,11 @@ export function Sidebar() {
                   </span>
                 )}
                 <RowClose
-                  title="Close terminal"
+                  title={
+                    s.peer
+                      ? `Stop showing it here (it keeps running on ${s.peer.machine})`
+                      : "Close terminal"
+                  }
                   onClose={() => useStore.getState().requestCloseTerminal(tab.id, id)}
                 />
                 <span className={`dot ${ui.dot}${ui.pulse ? " pulse" : ""}`} />
@@ -747,7 +751,6 @@ function withGhHint(text: string, git: PaneGitInfo | undefined): string {
   return text
 }
 
-/** A row's hover ×: takes the meta's place while the row is hovered / focused (CSS only). */
 /** "⎇ PR #51 merged" — the number shows it in the pull requests dialog; state colour-coded. */
 function PrLine({ pr, pane }: { pr: PrInfo; pane: string }) {
   const ui = prStateUi(pr.state)

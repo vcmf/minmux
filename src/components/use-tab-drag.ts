@@ -10,7 +10,7 @@ import { TAB_DRAG_TYPE, moveTo } from "../lib/tab-order"
 import { insertIndex } from "../lib/drop-zone"
 import { focusActiveEntry } from "./refocus-terminal"
 import { SURFACE_DRAG_TYPE, canDrop, type GroupDrop } from "../lib/group-move"
-import { fitsTab, tabOrigin } from "../lib/origin"
+import { fitsTab, sessionOrigin, tabOrigin } from "../lib/origin"
 import type { Session, Tab } from "../types"
 
 /** Only into a tab of its own machine (lib/origin). */
@@ -85,10 +85,11 @@ export function useTabDrag(axis: "x" | "y", opts: { sameOrigin?: boolean } = {})
       return axis === "x" ? { left: r.left, width: r.width } : { left: r.top, width: r.height }
     })
     const index = insertIndex(rects, axis === "x" ? e.clientX : e.clientY)
-    const global = globalIndex(els, index)
-    // A list grouped by machine (the sidebar): a session only moves among its machine's.
-    if (opts.sameOrigin && dragId.current && !sameOriginSlot(els, index))
-      return { index: -1, offset: -1 }
+    // A list grouped by machine (the sidebar): a session (or a terminal becoming one) only lands
+    // among its machine's, placed next to the neighbour of that machine.
+    const grouped = opts.sameOrigin ? originSlot(els, index) : undefined
+    if (grouped === null) return { index: -1, offset: -1 }
+    const global = grouped ?? globalIndex(els, index)
     // Dropping where it already is changes nothing: no line there (index -1: nothing to do).
     const all = useStore.getState().tabs
     if (dragId.current && moveTo(all, dragId.current, global) === all)
@@ -124,15 +125,27 @@ export function useTabDrag(axis: "x" | "y", opts: { sameOrigin?: boolean } = {})
     return i < 0 ? all.length : i + 1
   }
 
-  /** Is the slot among tabs of the dragged one's machine? (its neighbour above, else below) */
-  const sameOriginSlot = (els: HTMLElement[], index: number): boolean => {
+  /** In a list grouped by machine: the tab-bar place for this slot, next to its neighbour of
+   *  the dragged thing's machine (above: after it; else below: before it); null when neither
+   *  is; undefined when nothing is being dragged that has a machine. */
+  const originSlot = (els: HTMLElement[], index: number): number | null | undefined => {
     const s = useStore.getState()
     const byId = (id?: string) => s.tabs.find((t) => t.id === id)
-    const dragged = byId(dragId.current ?? undefined)
-    const near = [els[index - 1], els[index]]
-      .map((el) => byId(el?.dataset.tabDrag))
-      .find((t) => t && t.id !== dragged?.id)
-    return !dragged || !near || tabOrigin(near, s.sessions) === tabOrigin(dragged, s.sessions)
+    const draggedTab = byId(dragId.current ?? undefined)
+    const session = s.dragging ? s.sessions[s.dragging.sessionId] : undefined
+    const mine = draggedTab
+      ? tabOrigin(draggedTab, s.sessions)
+      : session
+        ? sessionOrigin(session)
+        : undefined
+    if (mine === undefined) return undefined
+    const at = (t: Tab) => s.tabs.indexOf(t)
+    const above = byId(els[index - 1]?.dataset.tabDrag)
+    const below = byId(els[index]?.dataset.tabDrag)
+    if (above && tabOrigin(above, s.sessions) === mine) return at(above) + 1
+    if (below && tabOrigin(below, s.sessions) === mine) return at(below)
+    if (!above && !below) return undefined
+    return null
   }
 
   const isTabDrag = (e: DragEvent) => e.dataTransfer.types.includes(TAB_DRAG_TYPE)

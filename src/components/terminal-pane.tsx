@@ -505,7 +505,11 @@ export function TerminalPane({ pane, tabId }: { pane: PaneLeaf; tabId: string })
                 {multi && (
                   <button
                     className="surface-close"
-                    title="Close terminal"
+                    title={
+                      s?.peer
+                        ? `Stop showing it here (it keeps running on ${s.peer.machine})`
+                        : "Close terminal"
+                    }
                     onMouseDown={(e) => {
                       e.stopPropagation()
                       e.preventDefault() // keep focus off this button: the dialog focuses its own
