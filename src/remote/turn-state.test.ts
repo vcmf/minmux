@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest"
 import type { ChatItem } from "../lib/remote-chat"
 import {
-  agentStarts,
+  agentElapsed,
+  agentState,
   agentsLabel,
-  callElapsed,
-  callState,
   formatElapsed,
   leadTool,
-  runningAgents,
+  liveAgents,
+  matchAgents,
   turnStart,
 } from "./turn-state"
-import type { RemotePane } from "../lib/remote-protocol"
+import type { RemotePane, RemoteSubAgent } from "../lib/remote-protocol"
 
 type Tool = Extract<ChatItem, { kind: "tool" }>
 const call = (over: Partial<Tool> = {}): Tool => ({
@@ -49,47 +49,71 @@ describe("turn state", () => {
     expect(turnStart([])).toBeUndefined()
   })
 
-  it("a call runs until its result or an interrupt; an interrupted result is stopped", () => {
+  it("a call alone: runs until its result or an interrupt; an interrupted result is stopped", () => {
     const c = call()
-    expect(callState(c, [c], true)).toBe("running")
-    expect(callState(c, [c], false)).toBe("stopped") // the turn is over without a result
-    expect(callState(c, [c, { id: "i", kind: "interrupted" }], true)).toBe("stopped")
-    expect(callState(call({ result: "ok" }), [], true)).toBe("done")
+    expect(agentState(c, undefined, [c], true)).toBe("running")
+    expect(agentState(c, undefined, [c], false)).toBe("stopped") // turn over, no result
+    expect(agentState(c, undefined, [c, { id: "i", kind: "interrupted" }], true)).toBe("stopped")
+    expect(agentState(call({ result: "ok" }), undefined, [], true)).toBe("done")
     const cut = call({ result: "[Request interrupted by user for tool use]", error: true })
-    expect(callState(cut, [], true)).toBe("stopped")
+    expect(agentState(cut, undefined, [], true)).toBe("stopped")
     const bg = call({ result: "launched", agent: { type: "a", description: "", background: true } })
-    expect(callState(bg, [], true)).toBe("background")
-    expect(callState(bg, [], false)).toBe("done")
-    expect(callElapsed(c, "running", 6000)).toBe(5000)
-    expect(callElapsed(call({ done: 4000 }), "done", 9000)).toBe(3000)
-    expect(callElapsed(call({ at: undefined }), "done", 9000)).toBeUndefined()
+    expect(agentState(bg, undefined, [], true)).toBe("background")
+    expect(agentState(bg, undefined, [], false)).toBe("done")
   })
 
-  it("running sub-agents", () => {
-    const p = {
-      agents: [
-        { id: "a", type: "x", status: "working" },
-        { id: "b", type: "y", status: "done" },
-        { id: "c", type: "z", status: "waiting" },
-      ],
-    } as RemotePane
-    expect(runningAgents(p).map((a) => a.id)).toEqual(["a", "c"])
+  it("call and graph agree: the graph's done wins over a call without a result yet", () => {
+    const c = call()
+    const sub = (status: RemoteSubAgent["status"]): RemoteSubAgent => ({
+      id: "x",
+      type: "Explore",
+      status,
+    })
+    expect(agentState(c, sub("done"), [c], true)).toBe("done")
+    expect(agentState(c, sub("working"), [c], true)).toBe("running")
+    // A background call returned at once; the graph says it still runs.
+    expect(agentState(call({ result: "launched" }), sub("working"), [], true)).toBe("background")
+    // The transcript's interrupt wins over a graph that never heard the sub-agent stop.
+    expect(agentState(c, sub("working"), [c, { id: "i", kind: "interrupted" }], true)).toBe(
+      "stopped",
+    )
+    expect(agentState(undefined, sub("working"), [], true)).toBe("running")
+    expect(agentState(undefined, sub("done"), [], true)).toBe("done")
   })
-})
 
-describe("sub-agent start times", () => {
-  it("from this turn's calls, matched by type in order", () => {
+  it("elapsed: transcript times; a finished one without an end shows none", () => {
+    const sub: RemoteSubAgent = { id: "x", type: "Explore", status: "done", since: 500 }
+    expect(agentElapsed(call(), undefined, "running", [], 6000)).toBe(5000)
+    expect(agentElapsed(call({ done: 4000 }), sub, "done", [], 9000)).toBe(3000)
+    expect(agentElapsed(call(), sub, "done", [], 9000)).toBeUndefined() // no end time known
+    expect(agentElapsed(undefined, sub, "done", [], 9000)).toBeUndefined()
+    expect(agentElapsed(undefined, { ...sub, status: "working" }, "running", [], 900)).toBe(400)
+    const c = call()
+    const cut = [c, { id: "i", kind: "interrupted" as const, at: 3000 }]
+    expect(agentElapsed(c, undefined, "stopped", cut, 9000)).toBe(2000)
+  })
+
+  it("matches top-level sub-agents to this turn's calls by type, in order; counts live ones", () => {
     const items: ChatItem[] = [
       call({ id: "old", at: 1 }),
       { id: "u", kind: "user", text: "go", at: 10 },
       call({ id: "c1", at: 100, agent: { type: "Explore", description: "a" } }),
       call({ id: "c2", at: 200, agent: { type: "Explore", description: "b" } }),
-      call({ id: "c3", at: 300, agent: { type: "plan", description: "c" } }),
     ]
-    const sub = (id: string, type: string) => ({ id, type, status: "working" as const })
-    expect(
-      agentStarts([sub("x", "Explore"), sub("y", "Explore"), sub("z", "review")], items),
-    ).toEqual({ x: 100, y: 200 })
-    expect(agentStarts(undefined, items)).toEqual({})
+    const sub = (id: string, type: string, over: Partial<RemoteSubAgent> = {}): RemoteSubAgent => ({
+      id,
+      type,
+      status: "working",
+      ...over,
+    })
+    const agents = [sub("n", "Explore", { depth: 2 }), sub("x", "Explore"), sub("y", "Explore")]
+    const m = matchAgents(agents, items)
+    expect(Object.fromEntries(Object.entries(m.callOf).map(([k, v]) => [k, v.id]))).toEqual({
+      x: "c1",
+      y: "c2",
+    })
+    expect(m.subOf.c1!.id).toBe("x")
+    const pane = { working: true, agents: [...agents, sub("z", "plan", { status: "done" })] }
+    expect(liveAgents(pane as RemotePane, items).map((a) => a.id)).toEqual(["n", "x", "y"])
   })
 })

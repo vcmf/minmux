@@ -27,7 +27,8 @@ export interface InterruptDeps {
   write: (pane: string, data: string) => boolean // false: no live PTY
   typed: (pane: string, data: string) => void // counts as the desktop's keys (closes dialogs)
   screen: (pane: string) => Promise<string[] | null | undefined>
-  stopped: (pane: string) => void // the screen showed the turn is over
+  mark?: (pane: string) => number // the turn on as the key goes (stopped() names it)
+  stopped: (pane: string, mark: number) => void // the screen showed that turn is over
   delay?: (ms: number) => Promise<void>
 }
 
@@ -42,6 +43,7 @@ export async function pressInterrupt(
 ): Promise<{ ok: boolean; watched: Promise<void> }> {
   const delay = d.delay ?? wait
   const before = await d.screen(pane)
+  const mark = d.mark?.(pane) ?? 0
   const keys = interruptKeys(agent)
   for (let i = 0; i < keys.length; i++) {
     if (i > 0) await delay(KEY_GAP_MS)
@@ -53,7 +55,7 @@ export async function pressInterrupt(
       await delay(LOOK_EVERY_MS)
       const now = await d.screen(pane)
       if (!now) return // no window (or no terminal for it): the agent's own hooks tell
-      if (interruptShown(agent, before, now)) return d.stopped(pane)
+      if (interruptShown(agent, before, now)) return d.stopped(pane, mark)
     }
   })().catch(() => {})
   return { ok: true, watched }

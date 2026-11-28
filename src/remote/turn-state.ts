@@ -38,47 +38,80 @@ export function leadTool(items: ChatItem[]): { name: string; summary: string } |
 
 export type CallState = "running" | "done" | "stopped" | "background"
 
-/** A sub-agent call's state: its result, an interrupt after it, or still running. */
-export function callState(item: Tool, items: ChatItem[], working: boolean): CallState {
-  if (item.result !== undefined) {
-    if (item.error && /interrupt/i.test(item.result)) return "stopped"
-    return item.agent?.background && working ? "background" : "done"
-  }
+/** The interrupt after an item, if any (the transcript's "interrupted" line). */
+const interruptAfter = (item: ChatItem, items: ChatItem[]) => {
   const at = items.findIndex((x) => x.id === item.id)
-  if (items.slice(at + 1).some((x) => x.kind === "interrupted")) return "stopped"
+  return items.slice(at + 1).find((x) => x.kind === "interrupted")
+}
+
+/** One sub-agent's state, from its call in the transcript and its node in the desktop's agent
+ *  graph together: the chat row and the list entry both use it, so they always agree. The
+ *  transcript says when it was stopped; the graph, while it's listed, whether it still runs. */
+export function agentState(
+  call: Tool | undefined,
+  sub: RemoteSubAgent | undefined,
+  items: ChatItem[],
+  working: boolean,
+): CallState {
+  if (call?.result !== undefined && call.error && /interrupt/i.test(call.result)) return "stopped"
+  // An interrupt stops a sub-agent running in the foreground (a background one runs on).
+  if (call && call.result === undefined && !call.agent?.background && interruptAfter(call, items))
+    return "stopped"
+  if (sub) {
+    if (sub.status === "done") return "done"
+    return call?.result !== undefined ? "background" : "running"
+  }
+  if (!call) return "done"
+  if (call.result !== undefined) return call.agent?.background && working ? "background" : "done"
   return working ? "running" : "stopped"
 }
 
-/** How long a sub-agent call ran (or has run so far), when its transcript has the times. */
-export function callElapsed(item: Tool, state: CallState, now: number): number | undefined {
-  if (item.at === undefined) return undefined
-  const end = state === "running" || state === "background" ? now : (item.done ?? now)
-  return end - item.at
+/** How long a sub-agent ran (or has run so far): its transcript times, else (running) since
+ *  the desktop first saw it; a finished one without an end time shows none. */
+export function agentElapsed(
+  call: Tool | undefined,
+  sub: RemoteSubAgent | undefined,
+  state: CallState,
+  items: ChatItem[],
+  now: number,
+): number | undefined {
+  const start = call?.at ?? sub?.since
+  if (start === undefined) return undefined
+  if (state === "running" || state === "background") return Math.max(0, now - start)
+  const end =
+    call?.done ?? (state === "stopped" && call ? interruptAfter(call, items)?.at : undefined)
+  return end === undefined || call?.at === undefined ? undefined : Math.max(0, end - call.at)
 }
 
-/** The pane's sub-agents still running. */
-export const runningAgents = (pane: RemotePane): RemoteSubAgent[] =>
-  (pane.agents ?? []).filter((a) => a.status !== "done")
+/** Each top-level sub-agent paired with its call in this turn's transcript (by type, in
+ *  order); nested ones (started by another sub-agent) have no call in the lead's transcript. */
+export function matchAgents(
+  agents: RemoteSubAgent[] | undefined,
+  items: ChatItem[],
+): { callOf: Record<string, Tool>; subOf: Record<string, RemoteSubAgent> } {
+  const calls = items
+    .slice(lastUser(items) + 1)
+    .filter((i): i is Tool => i.kind === "tool" && !!i.agent)
+  const callOf: Record<string, Tool> = {}
+  const subOf: Record<string, RemoteSubAgent> = {}
+  for (const a of agents ?? []) {
+    if (a.depth !== undefined && a.depth > 1) continue
+    const c = calls.find((x) => !subOf[x.id] && x.agent!.type === a.type)
+    if (!c) continue
+    subOf[c.id] = a
+    callOf[a.id] = c
+  }
+  return { callOf, subOf }
+}
+
+/** The pane's sub-agents still running, as both the list and the chat show them. */
+export function liveAgents(pane: RemotePane, items: ChatItem[]): RemoteSubAgent[] {
+  const { callOf } = matchAgents(pane.agents, items)
+  return (pane.agents ?? []).filter((a) => {
+    const st = agentState(callOf[a.id], a, items, !!pane.working)
+    return st === "running" || st === "background"
+  })
+}
 
 /** "2 agents", "1 agent". */
 export const agentsLabel = (n: number, what = "agent") => `${n} ${what}${n === 1 ? "" : "s"}`
-
-/** When each sub-agent started, from its call in this turn's transcript (matched by type, in
- *  order): the desktop only sees it while a device is connected, the transcript always did. */
-export function agentStarts(
-  agents: RemoteSubAgent[] | undefined,
-  items: ChatItem[],
-): Record<string, number> {
-  const calls = items
-    .slice(lastUser(items) + 1)
-    .filter((i): i is Tool => i.kind === "tool" && !!i.agent && i.at !== undefined)
-  const used = new Set<string>()
-  const out: Record<string, number> = {}
-  for (const a of agents ?? []) {
-    const c = calls.find((x) => !used.has(x.id) && x.agent!.type === a.type)
-    if (!c) continue
-    used.add(c.id)
-    out[a.id] = c.at!
-  }
-  return out
-}

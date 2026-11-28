@@ -4,15 +4,9 @@
 // by part id. A schema OpenCode changed makes a query throw: the pane says Chat view is unavailable.
 
 import { DatabaseSync } from "node:sqlite"
-import {
-  agentCall,
-  clip,
-  RESULT_MAX,
-  stamp,
-  TEXT_MAX,
-  type ChatItem,
-} from "../../src/lib/remote-chat"
+import { clip, RESULT_MAX, stamp, TEXT_MAX, type ChatItem } from "../../src/lib/remote-chat"
 import { questionsOf } from "./questions"
+import { OPENCODE_SUBAGENT_TOOLS, subagentCall } from "./subagent-call"
 import { ChatLog, type ChatReader } from "./chat-log"
 import { toolSummary } from "./claude-chat"
 import { opencodeDb } from "./opencode-history"
@@ -55,8 +49,10 @@ export function opencodeItem(row: Row): ChatItem | null {
     const output = str(state.output) || str(state.error)
     const time = (state.time ?? {}) as Record<string, unknown>
     const at = stamp(time.start)
-    const done = output || state.status === "error" ? stamp(time.end) : undefined
-    const agent = agentCall(name, state.input)
+    // Finished (with or without output): it has a result, and when it ended.
+    const finished = !!output || state.status === "completed" || state.status === "error"
+    const done = finished ? stamp(time.end) : undefined
+    const agent = OPENCODE_SUBAGENT_TOOLS.has(name) ? subagentCall(state.input) : null
     if (questions)
       return output
         ? { id: row.id, kind: "question", questions, answer: clip(output, RESULT_MAX) }
@@ -66,7 +62,7 @@ export function opencodeItem(row: Row): ChatItem | null {
       kind: "tool",
       name,
       summary: toolSummary(name, state.input),
-      ...(output ? { result: clip(output, RESULT_MAX) } : {}),
+      ...(finished ? { result: clip(output, RESULT_MAX) } : {}),
       ...(state.status === "error" ? { error: true } : {}),
       ...(at ? { at } : {}),
       ...(done ? { done } : {}),

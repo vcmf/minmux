@@ -6,7 +6,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import type { Readable } from "node:stream"
-import { UPLOAD_TYPES } from "../../src/lib/remote-protocol"
+import { isUploadType, UPLOAD_TYPES } from "../../src/lib/remote-protocol"
 
 export const KEEP_RUNS_MS = 7 * 24 * 3600_000 // older runs' folders are removed
 
@@ -28,7 +28,7 @@ export function sniffImage(b: Buffer): string | null {
 /** The type a request declares, if it's one we take ("image/png; x=y" → "image/png"). */
 export function uploadType(contentType: string | undefined): string | null {
   const t = (contentType ?? "").split(";")[0]!.trim().toLowerCase()
-  return t in UPLOAD_TYPES ? t : null
+  return isUploadType(t) ? t : null
 }
 
 export type UploadResult =
@@ -41,7 +41,7 @@ export async function saveUpload(
   type: string,
   max: number,
 ): Promise<UploadResult> {
-  const ext = UPLOAD_TYPES[type]
+  const ext = isUploadType(type) ? UPLOAD_TYPES[type] : undefined
   if (!ext) return { ok: false, reason: "not-image" }
   const name = crypto.randomBytes(12).toString("hex") + ext
   const final = path.join(dir, name)
@@ -101,4 +101,23 @@ export async function sweepUploads(root: string, keep: string, now = Date.now())
   } catch {
     // no folder yet, or one we can't read: nothing to sweep
   }
+}
+
+/** A Windows path as WSL sees it ("C:\Users\me\x.png" → "/mnt/c/Users/me/x.png"); null
+ *  when it isn't a drive path. */
+export function toWslPath(win: string): string | null {
+  const m = /^([A-Za-z]):[\\/](.*)$/.exec(win)
+  return m ? `/mnt/${m[1]!.toLowerCase()}/${m[2]!.replace(/\\/g, "/")}` : null
+}
+
+/** A message for a WSL pane: the images it names in `dir` (this run's uploads, on Windows) as
+ *  WSL paths, so the agent inside the distro can open them. Other text is left alone. */
+export function wslUploads(text: string, dir: string): string {
+  const wsl = toWslPath(dir)
+  if (!wsl) return text
+  const esc = dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return text.replace(
+    new RegExp(`${esc}[\\\\/]([0-9a-f]{24}\\.(?:png|jpg|gif|webp))`, "g"),
+    (_m, name: string) => `${wsl}/${name}`,
+  )
 }

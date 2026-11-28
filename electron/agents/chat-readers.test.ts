@@ -264,7 +264,8 @@ describe("Codex rollout", () => {
           type: "event_msg",
           timestamp: "2026-11-28T10:00:00.000Z",
           payload: { type: "turn_aborted", reason: "interrupted" },
-        }),
+        }) +
+        line({ type: "event_msg", payload: { type: "turn_aborted", reason: "replaced" } }),
     )
     const items = await codexChat([f]).read()
     expect(items.map((i) => i.kind)).toEqual([
@@ -357,6 +358,19 @@ describe("OpenCode database", () => {
     expect(
       task({ status: "completed", input, output: "ok", time: { start: 1000, end: 9000 } }),
     ).toMatchObject({ done: 9000, result: "ok" })
+    // Completed with no output is done too.
+    expect(task({ status: "completed", input, time: { start: 1000, end: 4000 } })).toMatchObject({
+      done: 4000,
+      result: "",
+    })
+    // Only its own sub-agent tool: Claude's name means nothing here.
+    expect(
+      opencodeItem({
+        id: "c",
+        role: "assistant",
+        data: JSON.stringify({ type: "tool", tool: "Task", state: { input } }),
+      }),
+    ).not.toHaveProperty("agent")
   })
 })
 

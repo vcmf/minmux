@@ -706,12 +706,7 @@ textarea:focus-visible {
   font: 12px var(--mono);
   color: var(--dim);
 }
-/* Commands read as typed: Geist Mono's ligatures join "-- --" into one rule. */
-.tool,
-.agent-call,
-.agent-sub {
-  font-variant-ligatures: none;
-}
+
 .tool-head {
   display: flex;
   align-items: center;
@@ -1477,4 +1472,15 @@ textarea:focus-visible {
   background: var(--raised);
   color: var(--text);
   font-weight: 500;
+}
+
+/* Commands read as typed: Geist Mono's ligatures join "-- --" into one rule. Last in the file:
+   a later `font` shorthand would turn them back on. */
+.tool,
+.tool *,
+.agent-call,
+.agent-call *,
+.agents-bar,
+.agents-bar * {
+  font-variant-ligatures: none;
 }

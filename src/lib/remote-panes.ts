@@ -43,7 +43,7 @@ export interface RemotePanesInput {
   paste?: (id: string) => boolean | undefined
   color?: (id: string) => string | undefined // the agent session's accent (a dark-theme hex)
   git?: (id: string) => PaneGitInfo | undefined // its branch and PR, as the sidebar has them
-  seen?: FirstSeen // when each sub-agent was first seen running, and done (the phone's timers)
+  seen?: FirstSeen // when each sub-agent was first seen (the phone's timers)
 }
 
 /** When each key was first seen (ms); keys not asked for in a sweep's round are forgotten. */
@@ -66,28 +66,28 @@ export class FirstSeen {
 
 const SUB_AGENTS_MAX = 12
 
-/** A lead's sub-agents as the phone lists them: running first-come, then the finished ones. */
+/** A lead's sub-agents as the phone lists them: the running ones first (never cut off by a
+ *  long turn's finished ones), each in tree order. */
 export function remoteSubAgents(
   graph: AgentGraph,
   lead: AgentNode,
   seen?: FirstSeen,
 ): RemoteSubAgent[] {
-  return subAgents(graph, lead)
-    .slice(0, SUB_AGENTS_MAX)
-    .map(({ node: n }) => {
-      const a: RemoteSubAgent = {
-        id: n.id,
-        type: n.agentType,
-        status: n.status === "done" || n.status === "idle" ? "done" : n.status,
-      }
-      if (n.currentTool && a.status !== "done") a.tool = n.currentTool
-      if (n.tokens?.output) a.tokens = n.tokens.output
-      if (seen) {
-        a.since = seen.get(n.id)
-        if (a.status === "done") a.ended = seen.get(`${n.id}\u0000done`)
-      }
-      return a
-    })
+  const all = subAgents(graph, lead)
+  const running = all.filter(({ node }) => node.status !== "done" && node.status !== "idle")
+  const done = all.filter(({ node }) => node.status === "done" || node.status === "idle")
+  return [...running, ...done].slice(0, SUB_AGENTS_MAX).map(({ node: n, depth }) => {
+    const a: RemoteSubAgent = {
+      id: n.id,
+      type: n.agentType,
+      status: n.status === "done" || n.status === "idle" ? "done" : n.status,
+    }
+    if (depth > 1) a.depth = depth
+    if (n.currentTool && a.status !== "done") a.tool = n.currentTool
+    if (n.tokens?.output) a.tokens = n.tokens.output
+    if (seen) a.since = seen.get(n.id)
+    return a
+  })
 }
 
 /** The start of a reply, cleaned as the sidebar cleans it (only its head is looked at: cheap). */

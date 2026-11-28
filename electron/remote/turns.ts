@@ -30,6 +30,7 @@ interface PaneTurn {
   stopped: boolean // the lead's own turn is over
   subs: Set<string> // sub-agents still running (they can ask too)
   startedAt?: number // set by started(): a turn assumed on until its hook confirms (or expires)
+  turnNo: number // bumps with each new turn (a prompt, a fresh start): an interrupt names one
 }
 
 // An Enter that started nothing (a built-in slash command, a menu pick, an empty prompt) fires no
@@ -54,13 +55,14 @@ export class TurnTracker {
   apply(ev: Ev): void {
     const pane = ev.paneId
     if (!pane) return
-    const t = this.panes.get(pane) ?? { stopped: false, subs: new Set<string>() }
+    const t = this.panes.get(pane) ?? { stopped: false, subs: new Set<string>(), turnNo: 0 }
     this.panes.set(pane, t)
     const root = !ev.agentId
     switch (ev.event) {
       case "SessionStart":
         // A compaction mid-turn starts the session again: the turn goes on.
         if (root && !isCompactRestart(ev)) {
+          t.turnNo++
           t.stopped = true
           t.subs.clear()
           t.startedAt = undefined
@@ -98,15 +100,26 @@ export class TurnTracker {
   started(pane: string): void {
     const t = this.panes.get(pane)
     if (!t || !t.stopped) return // not known to be between: nothing to assume
+    t.turnNo++
     t.stopped = false
     t.startedAt = this.now()
   }
 
+  /** Which turn is on now: an interrupt pressed now ends this one only. */
+  mark(pane: string): number {
+    return this.panes.get(pane)?.turnNo ?? 0
+  }
+
   /** The agent showed it stopped after an interrupt from a device (its screen, read by main:
-   *  Claude fires no hook on Esc). At its prompt, as after the idle reminder: an interrupted
-   *  sub-agent may never send its SubagentStop. */
-  interrupted(pane: string): void {
-    this.panes.set(pane, { stopped: true, subs: new Set<string>() })
+   *  Claude fires no hook on Esc). Ends the lead's turn `mark` named, unless a newer one began
+   *  since the key. Sub-agents stay: a background one runs on through Esc, and each reports
+   *  its own stop (the idle reminder clears what never does). */
+  interrupted(pane: string, mark: number): void {
+    const t = this.panes.get(pane) ?? { stopped: false, subs: new Set<string>(), turnNo: 0 }
+    if (t.turnNo !== mark) return
+    this.panes.set(pane, t)
+    t.stopped = true
+    t.startedAt = undefined
   }
 
   drop(pane: string): void {
@@ -121,7 +134,10 @@ export class TurnTracker {
     else {
       t.stopped = false
       // A new prompt: sub-agents of an earlier, interrupted turn are gone.
-      if (ev.event === "UserPromptSubmit") t.subs.clear()
+      if (ev.event === "UserPromptSubmit") {
+        t.turnNo++
+        t.subs.clear()
+      }
     }
   }
 }

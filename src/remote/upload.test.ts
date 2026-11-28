@@ -9,6 +9,7 @@ describe("upload", () => {
     expect(imageProblem({ type: "image/heic", size: 10 })).toMatch(/Only PNG/)
     expect(imageProblem({ type: "image/jpeg", size: 11 * 1024 * 1024 })).toMatch(/over 10 MB/)
     expect(imageProblem({ type: "image/jpeg", size: 0 })).toMatch(/empty/)
+    expect(imageProblem({ type: "constructor", size: 10 })).toMatch(/Only PNG/)
   })
 
   it("posts the file with its type; the path back, or why not", async () => {

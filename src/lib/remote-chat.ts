@@ -48,19 +48,6 @@ export function stamp(v: unknown): number | undefined {
   return Number.isFinite(t) && t > 0 ? t : undefined
 }
 
-/** The sub-agent a tool call starts, from its name and input; null for any other tool. */
-export function agentCall(name: string, input: unknown): ChatAgentCall | null {
-  if (name !== "Task" && name !== "Agent" && name !== "task") return null
-  const o = (input ?? {}) as Record<string, unknown>
-  const s = (v: unknown) => (typeof v === "string" ? v.trim() : "")
-  const description = s(o.description) || s(o.prompt).split("\n")[0]!.slice(0, 200)
-  return {
-    type: s(o.subagent_type) || "agent",
-    description,
-    ...(o.run_in_background === true ? { background: true } : {}),
-  }
-}
-
 export const TEXT_MAX = 8000
 export const RESULT_MAX = 2000
 

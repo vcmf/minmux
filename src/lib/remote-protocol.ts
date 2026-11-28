@@ -25,7 +25,7 @@ export interface RemoteSubAgent {
   tool?: string // the tool it runs now
   tokens?: number // output tokens so far, when known
   since?: number // when the desktop first saw it (ms, the computer's clock)
-  ended?: number // when the desktop first saw it done
+  depth?: number // nested under another sub-agent (2+); absent: started by the lead itself
 }
 
 /** One terminal session, as listed to remote clients. */
@@ -141,6 +141,9 @@ export const UPLOAD_TYPES: Record<string, string> = {
   "image/webp": ".webp",
 }
 export const UPLOAD_MAX = 10 * 1024 * 1024
+/** One of the types above (an own key: never "__proto__" or "constructor"). */
+export const isUploadType = (t: string): boolean =>
+  Object.prototype.hasOwnProperty.call(UPLOAD_TYPES, t)
 
 export const SEND_MAX = 16 * 1024
 export const SEEN_MAX = 64 * 1024 // a dialog signature: 12 body lines + 9 labels of 300, escaped

@@ -35,7 +35,7 @@ describe("pressInterrupt", () => {
     expect(writes).toEqual(["\x1b"])
     expect(d.typed).toHaveBeenCalledWith("p", "\x1b")
     await r.watched
-    expect(d.stopped).toHaveBeenCalledWith("p")
+    expect(d.stopped).toHaveBeenCalledWith("p", 0)
   })
 
   it("no line (or no window): the turn is left to the agent's hooks", async () => {

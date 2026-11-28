@@ -12,13 +12,13 @@ import { formatTokens } from "../lib/tokens"
 import { applyChat, emptyChat, queuedFor, refusalText, type ChatState } from "./chat-state"
 import type { Outbox } from "./outbox"
 import {
-  agentStarts,
+  agentElapsed,
+  agentState,
   agentsLabel,
-  callElapsed,
-  callState,
   formatElapsed,
   leadTool,
-  runningAgents,
+  liveAgents,
+  matchAgents,
   turnStart,
   type CallState,
 } from "./turn-state"
@@ -78,10 +78,16 @@ export function PaneView({
   const out = outbox.out
   const [draft, setDraft] = useState("")
   const [sheet, setSheet] = useState<null | "actions" | "stop">(null)
-  // Stopped from here: the last item then (a divider shows until the transcript's own does).
-  const [stopped, setStopped] = useState<{ after?: string } | null>(null)
+  // A stop from here: pressing (asked main), sent (Esc written, the agent not seen stopping yet),
+  // stopped (main ended the turn, or the transcript says so). `after`: the last item then.
+  const [stop, setStop] = useState<{
+    phase: "pressing" | "sent" | "stopped"
+    after?: string
+  } | null>(null)
+  const stopped = stop?.phase === "stopped"
   const [stopNote, setStopNote] = useState("")
-  const [stopping, setStopping] = useState(false)
+  const paneRef = useRef(pane)
+  paneRef.current = pane
   const [moved, setMoved] = useState(0) // queued messages put back into the box by a stop
   const [images, setImages] = useState<{ path: string; name: string }[]>([])
   const [attachNote, setAttachNote] = useState("")
@@ -101,9 +107,10 @@ export function PaneView({
       subscribe((m) => {
         if (m.t === "chat" && m.pane === pane.id) setChat((s) => applyChat(s, m))
         if (m.t === "interrupted" && m.pane === pane.id) {
-          setStopping(false)
-          if (m.ok)
-            setStopped({ after: chatRef.current.items[chatRef.current.items.length - 1]?.id })
+          // Esc written: stopped once the turn is seen over (it may already be).
+          setStop((st) =>
+            !m.ok || !st ? null : { ...st, phase: paneRef.current.working ? "sent" : "stopped" },
+          )
           setStopNote(m.ok ? "" : STOP_REFUSED[m.reason ?? "error"])
         }
       }),
@@ -113,9 +120,17 @@ export function PaneView({
   // A new turn (from the computer, or your next message): the stop is behind us.
   const wasWorking = useRef(!!pane.working)
   useEffect(() => {
-    if (pane.working && !wasWorking.current) setStopped(null)
+    if (pane.working && !wasWorking.current) setStop((st) => (st?.phase === "stopped" ? null : st))
     wasWorking.current = !!pane.working
   }, [pane.working])
+  // Esc sent: the agent stopped once main says its turn is over, or its transcript says so.
+  const sentAt = stop?.phase === "sent" ? chat.items.findIndex((i) => i.id === stop.after) : -2
+  const seenStop =
+    sentAt > -2 &&
+    (!pane.working || chat.items.slice(sentAt + 1).some((i) => i.kind === "interrupted"))
+  useEffect(() => {
+    if (seenStop) setStop((st) => (st?.phase === "sent" ? { ...st, phase: "stopped" } : st))
+  }, [seenStop])
 
   // Chat for an agent pane, the terminal for a shell; either can be switched to.
   const [view, setView] = useState<"chat" | "terminal">(pane.kind === "agent" ? "chat" : "terminal")
@@ -134,10 +149,11 @@ export function PaneView({
   const canSend = permission !== "view" && online && pane.started && !asking
   const queued = queuedFor(out, pane.id)
   const items = chat.items
-  const running = runningAgents(pane)
+  const running = liveAgents(pane, items)
+  const matched = matchAgents(pane.agents, items)
   const now = useNow(working || (pane.agents?.length ?? 0) > 0)
   // Stopped from here, until the transcript's own "interrupted" line comes after that point.
-  const stopAt = stopped ? items.findIndex((i) => i.id === stopped.after) : -1
+  const stopAt = stopped ? items.findIndex((i) => i.id === stop.after) : -1
   const localDivider = !!stopped && !items.slice(stopAt + 1).some((i) => i.kind === "interrupted")
   const canStop = permission !== "view" && online && pane.kind === "agent" && (working || asking)
   const canAttach = permission !== "view" && pane.started && pane.kind !== "ssh"
@@ -157,11 +173,11 @@ export function PaneView({
     setDraft("")
     setImages([])
     setMoved(0)
-    setStopped(null)
+    setStop(null)
     stick.current = true
   }
 
-  const stop = () => {
+  const confirmStop = () => {
     // Queued messages come back into the box first: once the turn ends they'd go on their own.
     const back = outbox.takeQueued(pane.id)
     if (back.length) {
@@ -170,7 +186,8 @@ export function PaneView({
     }
     setSheet(null)
     setStopNote("")
-    if (send({ t: "interrupt", pane: pane.id })) setStopping(true)
+    if (send({ t: "interrupt", pane: pane.id }))
+      setStop({ phase: "pressing", after: items[items.length - 1]?.id })
     else setStopNote(STOP_REFUSED.error)
   }
 
@@ -294,8 +311,14 @@ export function PaneView({
               <AgentCall
                 key={it.id}
                 item={it}
-                state={callState(it, items, !!pane.working)}
-                now={now}
+                state={agentState(it, matched.subOf[it.id], items, !!pane.working)}
+                ran={agentElapsed(
+                  it,
+                  matched.subOf[it.id],
+                  agentState(it, matched.subOf[it.id], items, !!pane.working),
+                  items,
+                  now,
+                )}
                 color={pane.color}
               />
             ) : it.kind === "interrupted" ? (
@@ -382,9 +405,14 @@ export function PaneView({
           agentName={agentName}
         />
       )}
-      {(stopping || stopNote || moved > 0 || attachNote) && (
+      {(stop?.phase === "pressing" ||
+        stop?.phase === "sent" ||
+        stopNote ||
+        moved > 0 ||
+        attachNote) && (
         <div className="compose-notes" role="status">
-          {stopping && <span>Pressing Esc…</span>}
+          {stop?.phase === "pressing" && <span>Pressing Esc…</span>}
+          {stop?.phase === "sent" && <span>Esc sent · waiting for {agentName} to stop</span>}
           {stopNote && <span className="warn">{stopNote}</span>}
           {moved > 0 && (
             <span>
@@ -579,7 +607,7 @@ export function PaneView({
             )}
           </div>
           <div className="stop-actions">
-            <button className="stop-confirm" onClick={stop} disabled={!canStop}>
+            <button className="stop-confirm" onClick={confirmStop} disabled={!canStop}>
               <span className="stop-square dark" />
               Stop {agentName}
             </button>
@@ -640,11 +668,11 @@ function AgentsBar({
   toggle: () => void
   agentName: string
 }) {
-  const running = runningAgents(pane)
+  const running = liveAgents(pane, items)
   const start = turnStart(items)
   const tool = leadTool(items)
   const color = pane.color ?? "var(--accent)"
-  const starts = agentStarts(pane.agents, items)
+  const { callOf } = matchAgents(pane.agents, items)
   return (
     <section className={`agents-bar${open ? " open" : ""}`} aria-label={`${agentName} is working`}>
       <button className="agents-head" aria-expanded={open} onClick={toggle}>
@@ -690,7 +718,15 @@ function AgentsBar({
             </div>
           </li>
           {(pane.agents ?? []).map((a) => (
-            <SubAgentRow key={a.id} a={a} start={starts[a.id]} now={now} color={color} />
+            <SubAgentRow
+              key={a.id}
+              a={a}
+              call={callOf[a.id]}
+              items={items}
+              working={!!pane.working}
+              now={now}
+              color={color}
+            />
           ))}
         </ul>
       )}
@@ -700,35 +736,37 @@ function AgentsBar({
 
 function SubAgentRow({
   a,
-  start,
+  call,
+  items,
+  working,
   now,
   color,
 }: {
   a: RemoteSubAgent
-  start?: number // its call in the transcript (else when the desktop first saw it)
+  call?: Extract<ChatItem, { kind: "tool" }> // its call in the transcript, when matched
+  items: ChatItem[]
+  working: boolean
   now: number
   color: string
 }) {
-  const done = a.status === "done"
-  const from = start ?? a.since
-  const ran = from === undefined ? undefined : Math.max(0, (done ? (a.ended ?? now) : now) - from)
-  const meta = done
-    ? `done${ran !== undefined ? ` · ${formatElapsed(ran)}` : ""}`
-    : [
-        a.status === "waiting" ? "needs you" : ran !== undefined ? formatElapsed(ran) : "",
-        a.tokens ? `↓ ${formatTokens(a.tokens)}` : "",
-      ]
+  const state = agentState(call, a, items, working)
+  const ran = agentElapsed(call, a, state, items, now)
+  const time = ran === undefined ? "" : formatElapsed(ran)
+  const live = state === "running" || state === "background"
+  const meta = live
+    ? [a.status === "waiting" ? "needs you" : time, a.tokens ? `↓ ${formatTokens(a.tokens)}` : ""]
         .filter(Boolean)
         .join(" · ")
+    : `${state}${time ? ` · ${time}` : ""}`
   return (
-    <li className={`agent-row${done ? " done" : ""}`}>
-      {done ? <CheckIcon /> : <Ring color={color} />}
+    <li className={`agent-row${live ? "" : " done"}`}>
+      {live ? <Ring color={color} /> : state === "stopped" ? <StopIcon /> : <CheckIcon />}
       <div className="agent-lines">
         <span className="agent-top">
           {a.type}
           <span className="agent-meta">{meta}</span>
         </span>
-        {!done && a.tool && <span className="agent-sub">{a.tool}</span>}
+        {live && a.tool && <span className="agent-sub">{a.tool}</span>}
       </div>
     </li>
   )
@@ -738,16 +776,15 @@ function SubAgentRow({
 function AgentCall({
   item,
   state,
-  now,
+  ran,
   color,
 }: {
   item: Extract<ChatItem, { kind: "tool" }>
   state: CallState
-  now: number
+  ran?: number
   color?: string
 }) {
   const [open, setOpen] = useState(false)
-  const ran = callElapsed(item, state, now)
   const time = ran === undefined ? "" : formatElapsed(ran)
   const label =
     state === "stopped"

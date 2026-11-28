@@ -16,6 +16,7 @@ import type { TermSnapshot } from "./remote/term-mirror"
 import { ASSUMED_TURN_MS, TurnTracker } from "./remote/turns"
 import { WaitTracker } from "./remote/waits"
 import { interruptRefusal, pressInterrupt } from "./remote/interrupts"
+import { wslUploads } from "./remote/uploads"
 import { DeviceTable, PENDING_MS, type SetPinResult } from "./remote/devices"
 import { RemoteHost, type Decision, type HostProc } from "./remote/host-client"
 import { createApprovals, type ApprovalRequest } from "./remote/approvals"
@@ -66,6 +67,7 @@ export function autoPort(profile: string): number {
 export function setupRemoteControl(deps: RemoteControlDeps) {
   // This run's folder for images devices attach (the worker sweeps earlier runs' after a week).
   const run = `${new Date().toISOString().slice(0, 10)}-${crypto.randomBytes(4).toString("hex")}`
+  const uploadDir = () => path.join(deps.configDir(), "remote-uploads", run)
 
   // The device table: read once, off main's thread, on first use.
   const store = new DeviceFile(path.join(deps.configDir(), "remote-devices.json"))
@@ -228,8 +230,9 @@ export function setupRemoteControl(deps: RemoteControlDeps) {
           write: (p, data) => deps.writePty?.(p, data) ?? false,
           typed: (p, data) => localKeys(p, data),
           screen: (p) => deps.screen?.(p) ?? Promise.resolve(undefined),
-          stopped: (p) => {
-            turns.interrupted(p)
+          mark: (p) => turns.mark(p),
+          stopped: (p, mark) => {
+            turns.interrupted(p, mark)
             askingChanged()
           },
         },
@@ -242,6 +245,8 @@ export function setupRemoteControl(deps: RemoteControlDeps) {
       return { ok: true }
     },
     send: async (deviceId, pane, text, id) => {
+      // An image attached for an agent inside WSL: the path it can open there.
+      if (deps.wslPane?.(pane)) text = wslUploads(text, uploadDir())
       const r = await sender.send(deviceId, pane, text, id)
       if (r.ok) {
         const name = (await devices()).list().find((d) => d.id === deviceId)?.name ?? "a device"
@@ -274,7 +279,7 @@ export function setupRemoteControl(deps: RemoteControlDeps) {
             port: s.port || autoPort(deps.profile),
             staticDir: path.join(deps.dir, "../renderer"),
             devUrl: deps.devUrl,
-            uploadDir: path.join(deps.configDir(), "remote-uploads", run),
+            uploadDir: uploadDir(),
           }
         : null,
     )

@@ -188,7 +188,7 @@ describe("PaneView", () => {
             tokens: 79_900,
             since: now - 65_000,
           },
-          { id: "b", type: "plan", status: "done", since: now - 30_000, ended: now - 8_000 },
+          { id: "b", type: "plan", status: "done", since: now - 30_000 },
         ],
       }),
     })
@@ -198,6 +198,16 @@ describe("PaneView", () => {
       reset: true,
       items: [
         { id: "u", kind: "user", text: "review it", at: now - 220_000 },
+        {
+          id: "t0",
+          kind: "tool",
+          name: "Agent",
+          summary: "plan it",
+          agent: { type: "plan", description: "Plan it" },
+          at: now - 30_000,
+          done: now - 8_000,
+          result: "ok",
+        },
         {
           id: "t1",
           kind: "tool",
@@ -245,13 +255,28 @@ describe("PaneView", () => {
     expect(box.value).toBe("open a PR\ntag me")
     expect(screen.getByText("2 queued messages moved back here")).toBeInTheDocument()
     push({ t: "interrupted", pane: "p", ok: true })
-    expect(screen.getByText("Claude · waiting for you")).toBeInTheDocument()
-    expect(screen.getByText("Interrupted")).toBeInTheDocument()
-    expect(screen.getByText("What should Claude do instead?")).toBeInTheDocument()
-    expect(box.placeholder).toBe("Tell Claude what to do instead")
-    // The transcript's own line replaces the local one.
+    // Esc written, not yet seen working: says so, no "stopped" yet.
+    expect(screen.getByText("Esc sent · waiting for Claude to stop")).toBeInTheDocument()
+    expect(screen.queryByText("Interrupted")).toBeNull()
+    expect(screen.getByText(/Claude · working/)).toBeInTheDocument()
+    // The transcript says it stopped (main couldn't read the screen: no window).
     push({ t: "chat", pane: "p", items: [{ id: "i", kind: "interrupted" }] })
+    expect(screen.getByText("Claude · waiting for you")).toBeInTheDocument()
     expect(screen.getAllByText("Interrupted")).toHaveLength(1)
+    expect(screen.queryByText(/Esc sent/)).toBeNull()
+    expect(box.placeholder).toBe("Tell Claude what to do instead")
+  })
+
+  it("stop: stopped once main says the turn is over", () => {
+    const { push, rerender } = setup({ pane: pane({ working: true, status: "working" }) })
+    fireEvent.click(screen.getByLabelText("More actions"))
+    fireEvent.click(screen.getByText("Stop Claude"))
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Claude" }))
+    push({ t: "interrupted", pane: "p", ok: true })
+    expect(screen.queryByText("What should Claude do instead?")).toBeNull()
+    rerender({ pane: pane({ status: "idle" }) })
+    expect(screen.getByText("Claude · waiting for you")).toBeInTheDocument()
+    expect(screen.getByText("What should Claude do instead?")).toBeInTheDocument()
   })
 
   it("stop refused: says why; view-only devices get no actions", () => {

@@ -1,7 +1,8 @@
 // Claude Code's transcript as chat items (the phone's chat view). Best-effort over an internal
 // format: unknown records are skipped. Sub-agents' lines (isSidechain) stay out of the main thread.
 
-import { agentCall, clip, RESULT_MAX, stamp, TEXT_MAX } from "../../src/lib/remote-chat"
+import { clip, RESULT_MAX, stamp, TEXT_MAX } from "../../src/lib/remote-chat"
+import { CLAUDE_SUBAGENT_TOOLS, subagentCall } from "./subagent-call"
 import { questionsOf } from "./questions"
 import { JsonlChat, type ChatLog, type ChatReader } from "./chat-log"
 
@@ -95,7 +96,7 @@ export function claudeLine(o: Record<string, unknown>, log: ChatLog, lineNo: num
       const name = str(b.name)
       log.calls.set(str(b.id), id)
       const questions = name === "AskUserQuestion" ? questionsOf(b.input) : null
-      const agent = agentCall(name, b.input)
+      const agent = CLAUDE_SUBAGENT_TOOLS.has(name) ? subagentCall(b.input) : null
       if (questions) log.upsert({ id, kind: "question", questions, ...when })
       else
         log.upsert({

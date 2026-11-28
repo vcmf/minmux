@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { emptyGraph, reduceAgentEvent, type AgentEvent } from "./agent-graph"
 import { makeLeaf, splitNode } from "./pane-tree"
-import { buildRemotePanes, FirstSeen, samePanes } from "./remote-panes"
+import { buildRemotePanes, FirstSeen, remoteSubAgents, samePanes } from "./remote-panes"
 import type { Session, Tab } from "../types"
 
 const session = (id: string, over: Partial<Session> = {}): Session => ({
@@ -215,12 +215,41 @@ describe("sub-agents on the phone", () => {
       agentId: "x",
     })
     const done = build().agents![0]!
-    expect(done).toMatchObject({ status: "done", since: 1000, ended: 5000 })
+    expect(done).toMatchObject({ status: "done", since: 1000 })
     expect(done.tool).toBeUndefined()
     // A new turn drops it: its times are forgotten, a later one with the same id starts fresh.
     agents = reduceAgentEvent(agents, { event: "UserPromptSubmit", sessionId: "s1", paneId: "a" })
     expect(build().agents).toBeUndefined()
     now = 9000
     expect(seen.get("x")).toBe(9000)
+  })
+})
+
+describe("many sub-agents", () => {
+  it("running ones are never cut off by finished ones; nested ones say their depth", () => {
+    const evs: AgentEvent[] = [
+      { event: "SessionStart", sessionId: "s1", paneId: "a" },
+      { event: "UserPromptSubmit", sessionId: "s1", paneId: "a" },
+    ]
+    for (let i = 0; i < 14; i++) {
+      evs.push({ event: "SubagentStart", sessionId: "s1", paneId: "a", agentId: `d${i}` })
+      evs.push({ event: "SubagentStop", sessionId: "s1", paneId: "a", agentId: `d${i}` })
+    }
+    evs.push({ event: "SubagentStart", sessionId: "s1", paneId: "a", agentId: "run" })
+    evs.push({
+      event: "SubagentStart",
+      sessionId: "s1",
+      paneId: "a",
+      agentId: "kid",
+      parentAgentId: "run",
+    })
+    const agents = graph(evs)
+    const lead = agents.nodes["root:s1"]!
+    const list = remoteSubAgents(agents, lead)
+    expect(list).toHaveLength(12)
+    expect(list.slice(0, 2).map((a) => [a.id, a.depth])).toEqual([
+      ["run", undefined],
+      ["kid", 2],
+    ])
   })
 })

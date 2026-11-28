@@ -42,7 +42,11 @@ export function codexLine(o: Record<string, unknown>, log: ChatLog, lineNo: numb
   const at = stamp(o.timestamp)
   const when = at ? { at } : {}
   // Someone stopped the turn (Esc): Codex records it as an event, not a message.
-  if (o.type === "event_msg" && p.type === "turn_aborted")
+  if (
+    o.type === "event_msg" &&
+    p.type === "turn_aborted" &&
+    (p.reason === undefined || p.reason === "interrupted")
+  )
     return log.upsert({ id: `l${lineNo}`, kind: "interrupted", ...when })
   if (o.type !== "response_item") return
   const id = str(p.id) || `l${lineNo}`

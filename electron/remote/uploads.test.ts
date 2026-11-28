@@ -4,7 +4,15 @@ import os from "node:os"
 import path from "node:path"
 import { Readable } from "node:stream"
 import { describe, expect, it } from "vitest"
-import { saveUpload, sniffImage, sweepUploads, uploadType, KEEP_RUNS_MS } from "./uploads"
+import {
+  saveUpload,
+  sniffImage,
+  sweepUploads,
+  toWslPath,
+  uploadType,
+  wslUploads,
+  KEEP_RUNS_MS,
+} from "./uploads"
 
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13])
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])
@@ -20,6 +28,8 @@ describe("uploads", () => {
     expect(uploadType("image/PNG; charset=x")).toBe("image/png")
     expect(uploadType("image/svg+xml")).toBeNull()
     expect(uploadType(undefined)).toBeNull()
+    expect(uploadType("__proto__")).toBeNull()
+    expect(uploadType("constructor")).toBeNull()
   })
 
   it("saves under a random name; refuses a lie, an empty body and an oversize one", async () => {
@@ -53,5 +63,19 @@ describe("uploads", () => {
     await sweepUploads(root, path.join(root, "this"))
     expect(fs.readdirSync(root).sort()).toEqual(["new", "this"])
     await sweepUploads(path.join(root, "missing"), "")
+  })
+})
+
+describe("uploads for a WSL pane", () => {
+  it("this run's image paths become /mnt paths; nothing else changes", () => {
+    expect(toWslPath("C:\\Users\\me\\a.png")).toBe("/mnt/c/Users/me/a.png")
+    expect(toWslPath("/home/me")).toBeNull()
+    const dir = "C:\\Users\\me\\AppData\\Roaming\\minmux\\remote-uploads\\2026-11-28-ab12"
+    const name = "0123456789abcdef01234567.png"
+    expect(wslUploads(`look ${dir}\\${name} and C:\\other.png`, dir)).toBe(
+      `look /mnt/c/Users/me/AppData/Roaming/minmux/remote-uploads/2026-11-28-ab12/${name} and C:\\other.png`,
+    )
+    expect(wslUploads("no images", dir)).toBe("no images")
+    expect(wslUploads(`x /a/${name}`, "/a")).toBe(`x /a/${name}`) // not Windows: left as is
   })
 })
