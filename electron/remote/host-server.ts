@@ -63,6 +63,8 @@ export interface HostServerDeps {
     feedIdle?: number
     termBehind?: number
     sweep?: number
+    route?: number
+    uploadIdle?: number
   }
 }
 
@@ -78,6 +80,9 @@ export function createHostServer(d: HostServerDeps) {
   const tokenSetCookie = (token: string) =>
     `${cookieName()}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 24 * 3600}`
   const RECHECK_MS = d.timing?.recheck ?? 30_000
+  const ROUTE_MS = d.timing?.route ?? 15_000 // any request but an upload
+  const UPLOAD_IDLE_MS = d.timing?.uploadIdle ?? 30_000 // an upload with no byte for this long
+  const UPLOAD_MAX_MS = 15 * 60_000
   const WHOIS_TTL_MS = 60_000
   const PING_MS = d.timing?.ping ?? TICK_MS
   const PONG_TIMEOUT_MS = 45_000
@@ -597,6 +602,7 @@ export function createHostServer(d: HostServerDeps) {
         machine: self?.label ?? "",
         device: a.device.name,
         permission: a.device.permission,
+        now: Date.now(),
       })
       sendTo(c, { t: "panes", panes })
       reportClients()
@@ -1009,13 +1015,21 @@ export function createHostServer(d: HostServerDeps) {
   function listen(ip: string, port: number): Promise<http.Server> {
     return new Promise((resolve, reject) => {
       const s = http.createServer((req, res) => {
+        // Every route answers within ROUTE_MS, but an upload: a 10 MB picture over a slow uplink
+        // takes longer; it only has to keep moving (UPLOAD_IDLE_MS without a byte ends it).
+        if (req.method === "POST" && req.url?.split("?")[0] === "/api/upload")
+          req.socket.setTimeout(UPLOAD_IDLE_MS, () => req.destroy())
+        else {
+          const t = setTimeout(() => !res.writableEnded && req.destroy(), ROUTE_MS)
+          res.on("close", () => clearTimeout(t))
+        }
         onRequest(req, res).catch(() => {
           if (!res.headersSent) send(res, 500, "error")
           else res.end()
         })
       })
       s.headersTimeout = 10_000
-      s.requestTimeout = 15_000
+      s.requestTimeout = UPLOAD_MAX_MS // the longest any request may take (an upload's)
       s.on(
         "upgrade",
         (req, socket, head) =>

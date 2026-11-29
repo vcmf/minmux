@@ -54,26 +54,34 @@ describe("uploads", () => {
     expect(fs.readdirSync(dir)).toEqual([path.basename(p)]) // no parts left behind
   })
 
-  it("sweeps earlier runs older than a week, keeps this one", async () => {
+  it("sweeps week-old files from every run; an earlier run's folder goes once empty", async () => {
     const root = tmp()
-    for (const n of ["old", "new", "this"]) fs.mkdirSync(path.join(root, n))
     const old = (Date.now() - KEEP_RUNS_MS - 1000) / 1000
-    fs.utimesSync(path.join(root, "old"), old, old)
-    fs.utimesSync(path.join(root, "this"), old, old)
-    // This run's folder stays, but its week-old files go.
-    fs.writeFileSync(path.join(root, "this", "old.png"), "x")
-    fs.writeFileSync(path.join(root, "this", "new.png"), "x")
-    fs.utimesSync(path.join(root, "this", "old.png"), old, old)
+    const file = (dir: string, name: string, aged: boolean) => {
+      fs.mkdirSync(path.join(root, dir), { recursive: true })
+      fs.writeFileSync(path.join(root, dir, name), "x")
+      if (aged) fs.utimesSync(path.join(root, dir, name), old, old)
+    }
+    file("gone", "a.png", true) // all old: the folder goes
+    file("mixed", "a.png", true)
+    file("mixed", "b.png", false) // one recent: the folder stays with it
+    file("this", "a.png", true)
+    file("this", "b.png", false)
+    fs.mkdirSync(path.join(root, "this-empty"))
     await sweepUploads(root, path.join(root, "this"))
-    expect(fs.readdirSync(root).sort()).toEqual(["new", "this"])
-    expect(fs.readdirSync(path.join(root, "this"))).toEqual(["new.png"])
+    expect(fs.readdirSync(root).sort()).toEqual(["mixed", "this"])
+    expect(fs.readdirSync(path.join(root, "mixed"))).toEqual(["b.png"])
+    expect(fs.readdirSync(path.join(root, "this"))).toEqual(["b.png"])
+    // This run's folder stays even when empty.
+    fs.rmSync(path.join(root, "this", "b.png"))
+    await sweepUploads(root, path.join(root, "this"))
+    expect(fs.existsSync(path.join(root, "this"))).toBe(true)
     await sweepUploads(path.join(root, "missing"), "")
-    // An entry it can't handle doesn't end the sweep: the old folder after it still goes.
-    fs.mkdirSync(path.join(root, "old2"))
-    fs.utimesSync(path.join(root, "old2"), old, old)
+    // An entry it can't handle doesn't end the sweep.
     fs.symlinkSync(path.join(root, "nowhere"), path.join(root, "a-broken-link"))
+    file("z-old", "a.png", true)
     await sweepUploads(root, path.join(root, "this"))
-    expect(fs.existsSync(path.join(root, "old2"))).toBe(false)
+    expect(fs.existsSync(path.join(root, "z-old"))).toBe(false)
   })
 })
 

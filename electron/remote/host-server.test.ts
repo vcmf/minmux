@@ -138,6 +138,8 @@ describe("remote host server", () => {
             chatPoll: 50,
             feedIdle: 50,
             termBehind: 64_000,
+            route: 600,
+            uploadIdle: 1500,
           },
         })
         stops.push(server.stop)
@@ -923,6 +925,58 @@ describe("remote host server", () => {
     expect((await up(img)).status).toBe(200)
     table.setPermission(table.list()[0]!.id, "view")
     expect((await up(img)).status).toBe(403)
+  })
+
+  it("upload: a slow one isn't cut off at the routes' limit; a stalled route is", async () => {
+    const cookie = await approve()
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(64)])
+    const slow = await new Promise<number>((resolve, reject) => {
+      const r = http.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path: "/api/upload",
+          method: "POST",
+          headers: {
+            Host: `mac:${port}`,
+            ...origin(),
+            Cookie: cookie,
+            "Content-Type": "image/png",
+          },
+        },
+        (res) => {
+          res.resume()
+          resolve(res.statusCode!)
+        },
+      )
+      r.on("error", reject)
+      r.write(png)
+      let n = 0
+      const tick = setInterval(() => {
+        r.write(Buffer.alloc(16)) // a byte now and then, for twice the routes' limit
+        if (++n === 12) {
+          clearInterval(tick)
+          r.end()
+        }
+      }, 100)
+    })
+    expect(slow).toBe(200)
+    // A route whose body never comes ends at its limit.
+    const t0 = Date.now()
+    const stalled = await new Promise<string>((resolve) => {
+      const r = http.request({
+        host: "127.0.0.1",
+        port,
+        path: "/api/unlock",
+        method: "POST",
+        headers: { Host: `mac:${port}`, ...origin(), "Content-Length": "100" },
+      })
+      r.on("response", () => resolve("answered"))
+      r.on("error", () => resolve("cut"))
+      r.write("{")
+    })
+    expect(stalled).toBe("cut")
+    expect(Date.now() - t0).toBeLessThan(3000)
   })
 
   it("reports a missing CLI", async () => {

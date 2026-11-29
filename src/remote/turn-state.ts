@@ -1,7 +1,8 @@
-// The phone's view of an agent's turn, from its conversation and the pane list: when the turn
-// began, what the lead runs now, each sub-agent call's state, elapsed times. Pure (tested).
+// The phone's view of an agent's turn: what the lead runs now, each sub-agent call's state (from
+// the transcript), the sub-agents still running (from the desktop's agent graph), elapsed
+// times. Pure (tested).
 import type { ChatItem } from "../lib/remote-chat"
-import type { RemotePane, RemoteSubAgent } from "../lib/remote-protocol"
+import type { RemotePane, RemotePanes, RemoteSubAgent } from "../lib/remote-protocol"
 
 type Tool = Extract<ChatItem, { kind: "tool" }>
 
@@ -14,40 +15,11 @@ export function formatElapsed(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`
 }
 
-interface Index {
-  pos: Map<string, number> // item id → its place
-  lastUser: number // the last message you sent (-1: none)
-}
-const indexes = new WeakMap<ChatItem[], Index>()
-
-/** One pass over a conversation, kept per items array (every lookup below is then O(1)). */
-function indexOf(items: ChatItem[]): Index {
-  let ix = indexes.get(items)
-  if (ix) return ix
-  ix = { pos: new Map(), lastUser: -1 }
-  items.forEach((it, i) => {
-    ix!.pos.set(it.id, i)
-    if (it.kind === "user") ix!.lastUser = i
-  })
-  indexes.set(items, ix)
-  return ix
-}
-
-const lastUser = (items: ChatItem[]): number => indexOf(items).lastUser
-
-/** When this turn began (the working bar's timer): the newer of the transcript's last message
- *  and this phone's own last send to the pane. */
-export function turnStart(items: ChatItem[], sentAt?: number): number | undefined {
-  const at = items[lastUser(items)]?.at
-  return at === undefined ? sentAt : sentAt === undefined ? at : Math.max(at, sentAt)
-}
-
 /** The tool the lead runs now: the latest call of this turn without a result (not an agent). */
 export function leadTool(items: ChatItem[]): { name: string; summary: string } | null {
-  const from = lastUser(items)
-  for (let i = items.length - 1; i > from; i--) {
+  for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]!
-    if (it.kind === "interrupted") return null
+    if (it.kind === "user" || it.kind === "interrupted") return null
     if (it.kind === "tool" && !it.agent && it.result === undefined)
       return { name: it.name, summary: it.summary }
   }
@@ -56,89 +28,33 @@ export function leadTool(items: ChatItem[]): { name: string; summary: string } |
 
 export type CallState = "running" | "done" | "stopped" | "background"
 
-/** One sub-agent's state from its transcript call and graph node, shared by its row and list entry. */
-export function agentState(
-  call: Tool | undefined,
-  sub: RemoteSubAgent | undefined,
-  items: ChatItem[],
-  working: boolean,
-): CallState {
-  // Only the call's own result says it was cut short: Esc stops the lead, not its sub-agents.
-  if (call?.stopped) return "stopped"
-  if (sub) {
-    if (sub.status === "done") return "done"
-    if (call?.result === undefined) return "running"
-    return call.agent?.background ? "background" : "done"
-  }
-  if (!call) return "done"
-  // Only a call of this turn may still run in the background: an earlier turn's is over.
-  const thisTurn = (indexOf(items).pos.get(call.id) ?? -1) > lastUser(items)
-  if (call.result !== undefined)
-    return call.agent?.background && working && thisTurn ? "background" : "done"
-  return thisTurn ? "running" : "done"
+/** A sub-agent call's state, from the transcript alone: running until its result. */
+export function callState(call: Tool): CallState {
+  if (call.stopped) return "stopped"
+  if (call.result === undefined) return "running"
+  return call.agent?.background ? "background" : "done"
 }
 
-/** How long a sub-agent ran (so far): transcript times, else since first seen; none without an end. */
-export function agentElapsed(
-  call: Tool | undefined,
-  sub: RemoteSubAgent | undefined,
-  state: CallState,
+/** How long a call ran (or has run so far); none for a background one (its result is instant). */
+export function callElapsed(call: Tool, state: CallState, now: number): number | undefined {
+  if (call.at === undefined || state === "background") return undefined
+  if (state === "running") return Math.max(0, now - call.at)
+  return call.done === undefined ? undefined : Math.max(0, call.done - call.at)
+}
+
+/** The pane's sub-agents still running (the desktop's agent graph). */
+export const liveAgents = (pane: RemotePane): RemoteSubAgent[] =>
+  (pane.agents ?? []).filter((a) => a.status !== "done")
+
+/** When this phone first saw each pane working (its own clock): the working bar's timer. */
+export function workingSince(
+  prev: Record<string, number>,
+  panes: RemotePanes["panes"],
   now: number,
-): number | undefined {
-  const start = call?.at ?? sub?.since
-  if (start === undefined) return undefined
-  if (state === "running" || state === "background") return Math.max(0, now - start)
-  // A background call's result comes at once ("launched"): not when the agent ended.
-  const end = call?.agent?.background ? undefined : call?.done
-  return end === undefined || call?.at === undefined ? undefined : Math.max(0, end - call.at)
-}
-
-let lastMatch: {
-  agents: RemoteSubAgent[] | undefined
-  items: ChatItem[]
-  out: ReturnType<typeof pairAgents>
-} | null = null
-
-/** Each top-level sub-agent paired with its call in this turn: the nth of its type, by start. */
-export function matchAgents(
-  agents: RemoteSubAgent[] | undefined,
-  items: ChatItem[],
-): { callOf: Record<string, Tool>; subOf: Record<string, RemoteSubAgent> } {
-  // The same lists as last time (each render asks a few times): the same answer.
-  if (lastMatch && lastMatch.agents === agents && lastMatch.items === items) return lastMatch.out
-  const out = pairAgents(agents, items)
-  lastMatch = { agents, items, out }
-  return out
-}
-
-function pairAgents(
-  agents: RemoteSubAgent[] | undefined,
-  items: ChatItem[],
-): { callOf: Record<string, Tool>; subOf: Record<string, RemoteSubAgent> } {
-  const calls = items
-    .slice(lastUser(items) + 1)
-    .filter((i): i is Tool => i.kind === "tool" && !!i.agent)
-  const callOf: Record<string, Tool> = {}
-  const subOf: Record<string, RemoteSubAgent> = {}
-  const byType = new Map<string, Tool[]>()
-  for (const c of calls) byType.set(c.agent!.type, [...(byType.get(c.agent!.type) ?? []), c])
-  for (const a of agents ?? []) {
-    if ((a.depth !== undefined && a.depth > 1) || a.nth === undefined) continue
-    const c = byType.get(a.type)?.[a.nth]
-    if (!c) continue
-    subOf[c.id] = a
-    callOf[a.id] = c
-  }
-  return { callOf, subOf }
-}
-
-/** The pane's sub-agents still running, as both the list and the chat show them. */
-export function liveAgents(pane: RemotePane, items: ChatItem[]): RemoteSubAgent[] {
-  const { callOf } = matchAgents(pane.agents, items)
-  return (pane.agents ?? []).filter((a) => {
-    const st = agentState(callOf[a.id], a, items, !!pane.working)
-    return st === "running" || st === "background"
-  })
+): Record<string, number> {
+  const next: Record<string, number> = {}
+  for (const p of panes) if (p.working && !p.asking) next[p.id] = prev[p.id] ?? now
+  return next
 }
 
 /** "2 agents", "1 agent". */

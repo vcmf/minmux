@@ -6,14 +6,12 @@ import { formatTokens } from "../lib/tokens"
 import { applyChat, emptyChat, refusalText, type ChatState } from "./chat-state"
 import type { Outbox } from "./outbox"
 import {
-  agentElapsed,
-  agentState,
+  callElapsed,
+  callState,
   agentsLabel,
   formatElapsed,
   leadTool,
   liveAgents,
-  matchAgents,
-  turnStart,
   type CallState,
 } from "./turn-state"
 import { quotePath, uploadImage } from "./upload"
@@ -31,6 +29,8 @@ export interface PaneViewProps {
   subscribe: (fn: (m: HostMessage) => void) => () => void
   outbox: Outbox
   onBack: () => void
+  workingSince?: number // when this phone first saw the pane working (its own clock)
+  clockOffset?: number // the computer's clock minus this phone's (from the welcome)
 }
 
 const AGENT: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" }
@@ -57,6 +57,8 @@ export function PaneView({
   subscribe,
   outbox,
   onBack,
+  workingSince,
+  clockOffset = 0,
 }: PaneViewProps) {
   const [chat, setChat] = useState<ChatState>(emptyChat)
   const out = outbox.out
@@ -97,8 +99,7 @@ export function PaneView({
   const working = !!pane.working && !asking // main sets it for agent panes only
   const canSend = permission !== "view" && online && pane.started && !asking && !working
   const items = chat.items
-  const running = liveAgents(pane, items)
-  const matched = matchAgents(pane.agents, items)
+  const running = liveAgents(pane)
   const paneWorking = !!pane.working
   // The conversation's rows, built again only when it or what they show changes (not per tick:
   // the clocks live in the rows that show time).
@@ -106,13 +107,7 @@ export function PaneView({
     () =>
       items.map((it, i) =>
         it.kind === "tool" && it.agent ? (
-          <AgentCall
-            key={it.id}
-            item={it}
-            sub={matched.subOf[it.id]}
-            state={agentState(it, matched.subOf[it.id], items, paneWorking)}
-            color={pane.color}
-          />
+          <AgentCall key={it.id} item={it} state={callState(it)} color={pane.color} />
         ) : it.kind === "interrupted" ? (
           <Interrupted
             key={it.id}
@@ -122,7 +117,7 @@ export function PaneView({
           <Item key={it.id} item={it} />
         ),
       ),
-    [items, matched, paneWorking, pane.color, agentName],
+    [items, paneWorking, pane.color, agentName],
   )
   const canAttach = permission !== "view" && pane.started && pane.kind !== "ssh"
 
@@ -296,7 +291,8 @@ export function PaneView({
         <AgentsBar
           pane={pane}
           items={items}
-          sentAt={lastSentAt(out, pane.id)}
+          since={workingSince}
+          clockOffset={clockOffset}
           open={agentsOpen}
           toggle={() => setAgentsOpen((v) => !v)}
           agentName={agentName}
@@ -433,13 +429,6 @@ export function PaneView({
   )
 }
 
-/** When this phone last sent the pane a message (its outbox keeps the recent ones). */
-const lastSentAt = (out: Outbox["out"], pane: string): number | undefined =>
-  out.reduce<number | undefined>(
-    (t, o) => (o.pane === pane && o.state !== "failed" && (t === undefined || o.at > t) ? o.at : t),
-    undefined,
-  )
-
 /** A bottom sheet over the page; a tap outside or Escape closes it. */
 function Sheet({
   label,
@@ -475,31 +464,26 @@ function Sheet({
 function AgentsBar({
   pane,
   items,
-  sentAt,
+  since,
+  clockOffset,
   open,
   toggle,
   agentName,
-  lead,
 }: {
   pane: RemotePane
-  lead?: string // what the lead does when it isn't working (stopped: "waiting for you")
   items: ChatItem[]
-  sentAt?: number // this phone's last message to the pane
+  since?: number // when this phone first saw the pane working (its own clock)
+  clockOffset: number // the computer's clock minus this one's (its sub-agents' times)
   open: boolean
   toggle: () => void
   agentName: string
 }) {
   const now = useNow(true) // shown only while something runs: its times tick, not the page's
-  const running = liveAgents(pane, items)
-  const start = turnStart(items, sentAt)
+  const running = liveAgents(pane)
   const tool = leadTool(items)
   const color = pane.color ?? "var(--accent)"
-  const { callOf } = matchAgents(pane.agents, items)
   return (
-    <section
-      className={`agents-bar${open ? " open" : ""}`}
-      aria-label={lead ? `${agentName}'s agents` : `${agentName} is working`}
-    >
+    <section className={`agents-bar${open ? " open" : ""}`} aria-label={`${agentName} is working`}>
       <button className="agents-head" aria-expanded={open} onClick={toggle}>
         <span className="dots" aria-hidden style={{ ["--dot" as string]: color }}>
           <span />
@@ -507,13 +491,9 @@ function AgentsBar({
           <span />
         </span>
         <span className="agents-title">
-          {lead
-            ? agentsLabel(running.length, "background agent")
-            : `Working${running.length ? ` · ${agentsLabel(running.length, "background agent")}` : ""}`}
+          Working{running.length ? ` · ${agentsLabel(running.length, "background agent")}` : ""}
         </span>
-        {start !== undefined && !lead && (
-          <span className="agents-time">{formatElapsed(now - start)}</span>
-        )}
+        {since !== undefined && <span className="agents-time">{formatElapsed(now - since)}</span>}
         <svg
           width="18"
           height="18"
@@ -536,10 +516,10 @@ function AgentsBar({
               <span className="agent-top">
                 main
                 <span className="agent-meta">
-                  {lead ?? (running.length ? `waiting on ${running.length}` : "working")}
+                  {running.length ? `waiting on ${running.length}` : "working"}
                 </span>
               </span>
-              {!lead && (tool || pane.tool) && (
+              {(tool || pane.tool) && (
                 <span className="agent-sub">
                   {tool ? `${tool.name} · ${tool.summary}` : pane.tool}
                 </span>
@@ -547,15 +527,7 @@ function AgentsBar({
             </div>
           </li>
           {(pane.agents ?? []).map((a) => (
-            <SubAgentRow
-              key={a.id}
-              a={a}
-              call={callOf[a.id]}
-              items={items}
-              working={!!pane.working}
-              now={now}
-              color={color}
-            />
+            <SubAgentRow key={a.id} a={a} now={now + clockOffset} color={color} />
           ))}
         </ul>
       )}
@@ -563,33 +535,18 @@ function AgentsBar({
   )
 }
 
-function SubAgentRow({
-  a,
-  call,
-  items,
-  working,
-  now,
-  color,
-}: {
-  a: RemoteSubAgent
-  call?: Extract<ChatItem, { kind: "tool" }> // its call in the transcript, when matched
-  items: ChatItem[]
-  working: boolean
-  now: number
-  color: string
-}) {
-  const state = agentState(call, a, items, working)
-  const ran = agentElapsed(call, a, state, now)
-  const time = ran === undefined ? "" : formatElapsed(ran)
-  const live = state === "running" || state === "background"
+/** One sub-agent in the list, as the desktop's agent graph has it. */
+function SubAgentRow({ a, now, color }: { a: RemoteSubAgent; now: number; color: string }) {
+  const live = a.status !== "done"
+  const time = live && a.since !== undefined ? formatElapsed(now - a.since) : ""
   const meta = live
     ? [a.status === "waiting" ? "needs you" : time, a.tokens ? `↓ ${formatTokens(a.tokens)}` : ""]
         .filter(Boolean)
         .join(" · ")
-    : `${state}${time ? ` · ${time}` : ""}`
+    : "done"
   return (
     <li className={`agent-row${live ? "" : " done"}`}>
-      {live ? <Ring color={color} /> : state === "stopped" ? <StopIcon /> : <CheckIcon />}
+      {live ? <Ring color={color} /> : <CheckIcon />}
       <div className="agent-lines">
         <span className="agent-top">
           {a.type}
@@ -604,18 +561,16 @@ function SubAgentRow({
 /** A sub-agent call in the conversation: its type and task, running or how it ended. */
 function AgentCall({
   item,
-  sub,
   state,
   color,
 }: {
   item: Extract<ChatItem, { kind: "tool" }>
-  sub?: RemoteSubAgent
   state: CallState
   color?: string
 }) {
   const [open, setOpen] = useState(false)
-  const now = useNow(state === "running" || state === "background")
-  const ran = agentElapsed(item, sub, state, now)
+  const now = useNow(state === "running")
+  const ran = callElapsed(item, state, now)
   const time = ran === undefined ? "" : formatElapsed(ran)
   const label =
     state === "stopped"
@@ -626,10 +581,12 @@ function AgentCall({
   return (
     <div className={`agent-call ${state}`}>
       <button className="agent-call-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        {state === "running" || state === "background" ? (
+        {state === "running" ? (
           <Ring color={color ?? "var(--accent)"} label="running" />
         ) : state === "stopped" ? (
           <StopIcon />
+        ) : state === "background" ? (
+          <BackgroundIcon />
         ) : (
           <CheckIcon label="done" />
         )}
@@ -698,6 +655,24 @@ function CheckIcon({ label }: { label?: string }) {
       aria-hidden={label ? undefined : true}
     >
       <path d="M5 12l5 5 9-10" />
+    </svg>
+  )
+}
+
+function BackgroundIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="var(--dim)"
+      strokeWidth="2"
+      strokeLinecap="round"
+      role="img"
+      aria-label="in background"
+    >
+      <circle cx="12" cy="12" r="9" strokeDasharray="3 3" />
     </svg>
   )
 }
@@ -843,8 +818,7 @@ const TOOL_PATHS: [RegExp, string][] = [
   ],
 ]
 
-/** A small line icon per kind of tool (files read, edits, commands, searches, the web; a skill
- *  loaded, an artifact published). */
+/** A small icon per kind of tool: files, edits, commands, searches, the web, skills, artifacts. */
 function ToolIcon({ name }: { name: string }) {
   if (/^(Skill|skill)$/.test(name)) return <Lightning className="tool-icon" size={14} aria-hidden />
   if (/(^|__)Artifact$/.test(name)) return <Browser className="tool-icon" size={14} aria-hidden />

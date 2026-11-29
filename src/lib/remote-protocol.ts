@@ -26,7 +26,6 @@ export interface RemoteSubAgent {
   tokens?: number // output tokens so far, when known
   since?: number // when the desktop first saw it (ms, the computer's clock)
   depth?: number // nested under another sub-agent (2+); absent: started by the lead itself
-  nth?: number // top-level: its place among the lead's sub-agents of its type, by start (0 first)
 }
 
 /** One terminal session, as listed to remote clients. */
@@ -87,7 +86,15 @@ export type ClientMessage =
 export const SEEN_EVERY_MS = 60_000
 
 export type HostMessage =
-  | { t: "welcome"; v: number; machine: string; device: string; permission: Permission }
+  // now: the computer's clock (the page offsets the sub-agents' times by it)
+  | {
+      t: "welcome"
+      v: number
+      machine: string
+      device: string
+      permission: Permission
+      now?: number
+    }
   | { t: "panes"; panes: RemotePanes }
   | { t: "tick" } // every 15 s: the page's sign the connection is alive (it can't see pings)
   | {

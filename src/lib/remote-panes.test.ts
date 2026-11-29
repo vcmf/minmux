@@ -245,15 +245,18 @@ describe("many sub-agents", () => {
     })
     const agents = graph(evs)
     const lead = agents.nodes["root:s1"]!
-    const list = remoteSubAgents(agents, lead)
+    let t = 0
+    const seen = new FirstSeen(() => ++t)
+    const list = remoteSubAgents(agents, lead, seen)
+    // Every one was stamped, the 4 left off the list too (they keep their first-seen time).
+    seen.sweep()
+    expect(seen.get("d13")).toBe(14)
     expect(list).toHaveLength(12)
     expect(list.slice(0, 2).map((a) => [a.id, a.depth])).toEqual([
       ["run", undefined],
       ["kid", 2],
     ])
-    // Its place among its type by start survives the reordering and the cap: the 15th.
-    expect(list[0]!.nth).toBe(14)
-    expect(list[1]!.nth).toBeUndefined() // nested: not paired with the lead's calls
-    expect(list[2]).toMatchObject({ id: "d0", nth: 0 })
+    // Claude's untyped sub-agent is labelled as Claude runs it.
+    expect(list[0]!.type).toBe("general-purpose")
   })
 })

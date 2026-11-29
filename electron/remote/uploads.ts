@@ -104,16 +104,15 @@ export async function sweepUploads(root: string, keep: string, now = Date.now())
   }
   await each(root, async (p, e) => {
     if (!e.isDirectory()) return
-    if (p === keep)
-      await each(p, async (f) => {
-        if (await old(f)) await fs.promises.rm(f, { force: true })
-      })
-    else if (await old(p)) await fs.promises.rm(p, { recursive: true, force: true })
+    await each(p, async (f) => {
+      if (await old(f)) await fs.promises.rm(f, { force: true })
+    })
+    // An earlier run's folder goes once it's empty (rmdir refuses one that isn't).
+    if (p !== keep) await fs.promises.rmdir(p)
   })
 }
 
-/** A Windows path as WSL sees it ("C:\Users\me\x.png" → "/mnt/c/Users/me/x.png"); null
- *  when it isn't a drive path. */
+/** A Windows drive path as WSL sees it (C:\Users\x.png → /mnt/c/Users/x.png), else null. */
 export function toWslPath(win: string): string | null {
   const m = /^([A-Za-z]):[\\/](.*)$/.exec(win)
   return m ? `/mnt/${m[1]!.toLowerCase()}/${m[2]!.replace(/\\/g, "/")}` : null

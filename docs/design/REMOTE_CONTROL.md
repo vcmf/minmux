@@ -477,29 +477,32 @@ matrix, apart from the renderer's reducer and its known flaw. Main feeds it ever
 
 **As built, the chat's next round (2026-11-28/29):**
 
-- **Sub-agents.** A sub-agent call (Claude's `Task` / `Agent`, OpenCode's `task`; the tool names
-  live in `agents/subagent-call.ts`) is a chat item with its type and description; the
-  transcript's line times give its start and end (`at`, `done`). It shows as a 44px row: a ring
-  while running, a check when done, "stopped" only when its own result says the user cut it
-  short. The list above the message box comes from the desktop's agent graph: each pane's lead
-  sends its current tool and its sub-agents (type, status, tool, output tokens, depth) in
-  `RemotePane.agents`, built with the rest of the pane list (same push, same throttle; the
-  renderer stamps when it first saw each one, only while a device is connected). Running ones
-  are listed first, 12 at most. A row and its list entry share one state: a top-level sub-agent
-  is paired with the nth call of its type, n its place by start (sent with it, as the list is
-  reordered); the graph says whether it still runs. Elapsed times prefer the transcript's; a
-  finished one shows a duration only when its end is known (a background call's instant
-  "launched" result isn't one). The bar's timer starts at the newer of the transcript's last
-  message and this phone's own last send. The header reads "Claude · working · 2 agents".
+- **Sub-agents.** Two sources, not paired: they may briefly disagree.
+  - **Chat rows: the transcript.** A sub-agent call (Claude's `Task` / `Agent`, OpenCode's
+    `task`; the tool names live in `agents/subagent-call.ts`) is a 44px row with its type and
+    description: a ring while running, a check once its result is in, "stopped" when its reader
+    flags the result as the user's interrupt. A background call (`run_in_background`) reads "in
+    background" once its instant "launched" result arrives, with no ring and no duration. A
+    duration only from the call's own times (`at`, and `done` for a foreground result).
+  - **The list and the header count: the desktop's agent graph.** Each pane's lead sends its
+    current tool and its sub-agents (type, status, tool, output tokens, depth, first seen) in
+    `RemotePane.agents`, built with the rest of the pane list (same push, same throttle; the
+    renderer stamps when it first saw each one, only while a device is connected). Running ones
+    come first, 12 at most. The welcome carries the computer's clock (`now`), and the page
+    offsets those times by it. Claude's untyped sub-agents read "general-purpose" on both sides.
+  - The bar's timer counts from when this page first saw the pane working (its own clock), so a
+    turn Claude starts by itself, or a trimmed history, still times right. The header reads
+    "Claude · working · 2 agents".
 - **Interrupted, in history.** Claude's `[Request interrupted by user…]` and Codex's
   `turn_aborted` (reason "interrupted") show as a red "Interrupted" divider; the last one, with
   the agent idle, asks "What should Claude do instead?".
 - **Attach an image** (the "+" sheet, its only item for now). `POST /api/upload` on the worker:
   our page's Origin, an approved device that may send, `image/png|jpeg|gif|webp` whose first
   bytes agree, at most 10 MB (an oversize body is drained, so the page hears 413), one at a time
-  per device ("busy" otherwise; the sheet's item is off meanwhile). Saved as
-  `configDir()/remote-uploads/<run>/<random>.<ext>` (0600, folder 0700); week-old uploads are
-  swept at start and hourly. The message carries the path, quoted when it has spaces: Claude
+  per device ("busy" otherwise; the sheet's item is off meanwhile). An upload may take up to 15
+  minutes as long as bytes keep coming (30 s idle ends it); every other request still ends at
+  15 s. Saved as `configDir()/remote-uploads/<run>/<random>.<ext>` (0600, folder 0700);
+  week-old files are swept at start and hourly, and an earlier run's folder once it's empty. The message carries the path, quoted when it has spaces: Claude
   Code and Codex both read an image from a path in the prompt. Not for ssh panes (the file is
   on this machine). For a WSL pane, main rewrites upload paths in the message to
   `/mnt/<drive>/…`.

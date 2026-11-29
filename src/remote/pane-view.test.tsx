@@ -187,10 +187,12 @@ describe("PaneView", () => {
     expect(screen.getByText("What should Claude do instead?")).toBeInTheDocument()
   })
 
-  it("sub-agents: a row per call, the working bar opens to the agent list", () => {
+  it("sub-agents: rows from the transcript, the bar and its list from the graph", () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     const now = Date.now()
     const { push } = setup({
+      workingSince: now - 220_000, // when this page first saw it working
+      clockOffset: 5_000, // the computer's clock runs 5 s ahead
       pane: pane({
         working: true,
         status: "working",
@@ -202,10 +204,9 @@ describe("PaneView", () => {
             status: "working",
             tool: "Read",
             tokens: 79_900,
-            since: now - 65_000,
-            nth: 0,
+            since: now + 5_000 - 65_000, // the computer's clock
           },
-          { id: "b", type: "plan", status: "done", since: now - 30_000, nth: 0 },
+          { id: "b", type: "plan", status: "done", since: now - 30_000 },
         ],
       }),
     })
@@ -214,7 +215,7 @@ describe("PaneView", () => {
       pane: "p",
       reset: true,
       items: [
-        { id: "u", kind: "user", text: "review it", at: now - 220_000 },
+        { id: "u", kind: "user", text: "review it" },
         {
           id: "t0",
           kind: "tool",
@@ -245,9 +246,36 @@ describe("PaneView", () => {
     fireEvent.click(bar)
     expect(screen.getByText("waiting on 1")).toBeInTheDocument()
     expect(screen.getByText("Bash · npm test")).toBeInTheDocument()
-    expect(screen.getByText("1m 5s · ↓ 80k")).toBeInTheDocument()
-    expect(screen.getByText("done · 22s")).toBeInTheDocument()
+    expect(screen.getByText("1m 5s · ↓ 80k")).toBeInTheDocument() // the offset applied
+    expect(screen.getByText("done")).toBeInTheDocument() // the graph says done: no duration
+    // The chat row for the finished call keeps its own times (22 s).
+    expect(screen.getByText("22s")).toBeInTheDocument()
     vi.useRealTimers()
+  })
+
+  it("a background call: 'in background', no ring, no duration", () => {
+    const { push, r } = setup({ pane: pane({ working: true, status: "working" }) })
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [
+        {
+          id: "b",
+          kind: "tool",
+          name: "Agent",
+          summary: "x",
+          agent: { type: "general-purpose", description: "Watch CI", background: true },
+          at: Date.now() - 60_000,
+          done: Date.now() - 59_000,
+          result: "Async agent launched",
+        },
+      ],
+    })
+    const row = r.container.querySelector(".agent-call")!
+    expect(row).toHaveTextContent("in background")
+    expect(row.querySelector(".ring")).toBeNull()
+    expect(row).not.toHaveTextContent(/\ds/)
   })
 
   it("attach: a path with spaces goes quoted", async () => {
