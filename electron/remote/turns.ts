@@ -29,7 +29,6 @@ const IN_TURN = new Set([
 interface PaneTurn {
   stopped: boolean // the lead's own turn is over
   subs: Set<string> // sub-agents still running (they can ask too)
-  stoppedByKey?: boolean // the lead's turn was interrupted: its prompt takes input, subs or not
   startedAt?: number // set by started(): a turn assumed on until its hook confirms (or expires)
 }
 
@@ -49,7 +48,7 @@ export class TurnTracker {
       t.startedAt = undefined
       t.stopped = true // nothing confirmed it: back to between
     }
-    return t && t.stopped && (t.subs.size === 0 || t.stoppedByKey) ? "between" : "working"
+    return t && t.stopped && t.subs.size === 0 ? "between" : "working"
   }
 
   apply(ev: Ev): void {
@@ -100,18 +99,7 @@ export class TurnTracker {
     const t = this.panes.get(pane)
     if (!t || !t.stopped) return // not known to be between: nothing to assume
     t.stopped = false
-    t.stoppedByKey = false
     t.startedAt = this.now()
-  }
-
-  /** Interrupt keys went in: the lead's turn is over (sub-agents run on); false if unknown pane. */
-  interrupted(pane: string): boolean {
-    const t = this.panes.get(pane)
-    if (!t) return false // unknown stays unknown (working); its next hook says more
-    t.stopped = true
-    t.stoppedByKey = true // its prompt takes input while sub-agents finish ("Waiting for N…")
-    t.startedAt = undefined
-    return true
   }
 
   drop(pane: string): void {
@@ -125,7 +113,6 @@ export class TurnTracker {
     if (ev.agentId) t.subs.add(ev.agentId)
     else {
       t.stopped = false
-      t.stoppedByKey = false
       // A new prompt: sub-agents of an earlier, interrupted turn are gone.
       if (ev.event === "UserPromptSubmit") t.subs.clear()
     }

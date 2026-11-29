@@ -15,7 +15,6 @@ import {
   parseClientMessage,
   type HostMessage,
   type AnswerRefusal,
-  type InterruptRefusal,
   type Permission,
   type PendingState,
   type RemotePanes,
@@ -560,16 +559,6 @@ export function createHostServer(d: HostServerDeps) {
       for (const o of clients) if (o.deviceId === c.deviceId) o.driving.delete(m.pane)
       c.driving.add(m.pane)
       return post({ ...m, deviceId: c.deviceId, name: c.name })
-    }
-    if (m.t === "interrupt") {
-      const done = (ok: boolean, reason?: InterruptRefusal) =>
-        sendTo(c, { t: "interrupted", pane: m.pane, ok, reason })
-      if (c.permission === "view") return done(false, "not-allowed")
-      if (!panes.panes.some((p) => p.id === m.pane)) return done(false, "no-pane")
-      // Main checks the device, the pane and its agent again, and presses the key.
-      const r = await rpc({ op: "interrupt", deviceId: c.deviceId, pane: m.pane })
-      if (r.ok) return sendTo(c, { t: "interrupted", pane: m.pane, ok: true, ended: !!r.ended })
-      return done(false, r.reason)
     }
     if (m.t === "keys") {
       if (c.permission !== "keys") return

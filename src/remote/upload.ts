@@ -34,7 +34,9 @@ export async function uploadImage(file: File, fetchFn: typeof fetch = fetch): Pr
         ? "That file isn't an image minmux takes."
         : j.error === "not-allowed"
           ? "This device can only view."
-          : "Couldn't attach that image.",
+          : j.error === "busy"
+            ? "Another image is still being attached: try again in a moment."
+            : "Couldn't attach that image.",
   )
 }
 

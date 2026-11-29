@@ -68,24 +68,35 @@ describe("uploads", () => {
     expect(fs.readdirSync(root).sort()).toEqual(["new", "this"])
     expect(fs.readdirSync(path.join(root, "this"))).toEqual(["new.png"])
     await sweepUploads(path.join(root, "missing"), "")
+    // An entry it can't handle doesn't end the sweep: the old folder after it still goes.
+    fs.mkdirSync(path.join(root, "old2"))
+    fs.utimesSync(path.join(root, "old2"), old, old)
+    fs.symlinkSync(path.join(root, "nowhere"), path.join(root, "a-broken-link"))
+    await sweepUploads(root, path.join(root, "this"))
+    expect(fs.existsSync(path.join(root, "old2"))).toBe(false)
   })
 })
 
 describe("uploads for a WSL pane", () => {
-  it("this run's image paths become /mnt paths; nothing else changes", () => {
+  it("any run's image paths become /mnt paths; nothing else changes", () => {
     expect(toWslPath("C:\\Users\\me\\a.png")).toBe("/mnt/c/Users/me/a.png")
     expect(toWslPath("/home/me")).toBeNull()
-    const dir = "C:\\Users\\me\\AppData\\Roaming\\minmux\\remote-uploads\\2026-11-28-ab12"
+    const root = "C:\\Users\\me\\AppData\\Roaming\\minmux\\remote-uploads"
     const name = "0123456789abcdef01234567.png"
-    expect(wslUploads(`look ${dir}\\${name} and C:\\other.png`, dir)).toBe(
-      `look /mnt/c/Users/me/AppData/Roaming/minmux/remote-uploads/2026-11-28-ab12/${name} and C:\\other.png`,
-    )
-    expect(wslUploads("no images", dir)).toBe("no images")
+    const wsl = "/mnt/c/Users/me/AppData/Roaming/minmux/remote-uploads"
+    expect(
+      wslUploads(
+        `look ${root}\\2026-11-28-ab12\\${name}, ${root}\\2026-11-20-cd34\\${name} and C:\\other.png`,
+        root,
+      ),
+    ).toBe(`look ${wsl}/2026-11-28-ab12/${name}, ${wsl}/2026-11-20-cd34/${name} and C:\\other.png`)
+    expect(wslUploads("no images", root)).toBe("no images")
+    expect(wslUploads(`${root}\\${name}`, root)).toBe(`${root}\\${name}`) // not in a run's folder
     // A user name with a space: the phone quotes the path; the quotes stay around the new one.
     const spaced = "C:\\Users\\John Smith\\up"
-    expect(wslUploads(`see "${spaced}\\${name}"`, spaced)).toBe(
-      `see "/mnt/c/Users/John Smith/up/${name}"`,
+    expect(wslUploads(`see "${spaced}\\run1\\${name}"`, spaced)).toBe(
+      `see "/mnt/c/Users/John Smith/up/run1/${name}"`,
     )
-    expect(wslUploads(`x /a/${name}`, "/a")).toBe(`x /a/${name}`) // not Windows: left as is
+    expect(wslUploads(`x /a/r/${name}`, "/a")).toBe(`x /a/r/${name}`) // not Windows: left as is
   })
 })

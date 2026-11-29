@@ -1130,65 +1130,10 @@ textarea:focus-visible {
   border-radius: 3px;
   background: var(--red);
 }
-.stop-square.small {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-}
 .stop-square.tiny {
   width: 7px;
   height: 7px;
   border-radius: 2px;
-}
-.stop-square.dark {
-  background: var(--bg);
-}
-
-/* Messages that wait for the end of the agent's turn. */
-.queued {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
-}
-.queued-label {
-  font: 11px var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--dim);
-  text-align: right;
-}
-.queued-item {
-  max-width: 86%;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
-.queued-text {
-  padding: 10px 14px;
-  border: 1px dashed rgba(255, 255, 255, 0.22);
-  border-radius: 20px 20px 6px 20px;
-  font-size: 15px;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.queued-actions {
-  display: flex;
-  gap: 4px;
-}
-.queued-actions button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 12px;
-  background: none;
-  color: var(--dim);
-  font: 500 13px var(--sans);
 }
 
 /* While the agent works: one line above the message box, opening to its agents. */
@@ -1318,7 +1263,7 @@ textarea:focus-visible {
   color: var(--dim);
 }
 
-/* Bottom sheets: more actions, and the Stop confirmation. */
+/* The "+" sheet of more actions. */
 .sheet-backdrop {
   position: fixed;
   inset: 0;
@@ -1376,9 +1321,6 @@ textarea:focus-visible {
   border-radius: 12px;
   background: var(--elev);
 }
-.sheet-icon.stop {
-  background: rgba(240, 98, 95, 0.14);
-}
 .sheet-text {
   flex: 1;
   min-width: 0;
@@ -1389,9 +1331,6 @@ textarea:focus-visible {
 .sheet-title {
   font-size: 15px;
   font-weight: 500;
-}
-.sheet-title.red {
-  color: var(--red);
 }
 .sheet-sub {
   font-size: 13px;
@@ -1404,74 +1343,6 @@ textarea:focus-visible {
   background: none;
   color: var(--dim);
   font: 500 15px var(--sans);
-}
-.stop-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 6px 6px 6px;
-}
-.stop-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font: 11px var(--mono);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--red);
-}
-.stop-title {
-  font-size: 21px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.stop-body p {
-  font-size: 15px;
-  line-height: 1.5;
-}
-.stop-body .mono {
-  font: 13px var(--mono);
-}
-.stop-body .stop-queued {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  font-size: 13px;
-  color: var(--dim);
-}
-.stop-queued svg {
-  margin-top: 3px;
-  flex: none;
-}
-.stop-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 6px;
-}
-.stop-confirm,
-.stop-keep {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  min-height: 56px;
-  border-radius: 16px;
-  font: 600 15px var(--sans);
-}
-.stop-confirm {
-  border: 0;
-  background: var(--red);
-  color: var(--bg);
-}
-.stop-confirm:disabled {
-  opacity: 0.5;
-}
-.stop-keep {
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  background: var(--raised);
-  color: var(--text);
-  font-weight: 500;
 }
 
 /* Commands read as typed: Geist Mono's ligatures join "-- --" into one rule. Last in the file:

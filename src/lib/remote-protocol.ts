@@ -83,8 +83,6 @@ export type ClientMessage =
   | { t: "release"; pane: string }
   | { t: "dialog"; pane: string; waitId?: string } // the dialog as its screen shows it
   | { t: "answer"; pane: string; waitId: string; n: number; seen: string } // seen: the dialog shown
-  // Stop the pane's agent mid-turn: main presses Esc there ("send" devices may; agent panes only).
-  | { t: "interrupt"; pane: string }
 
 export const SEEN_EVERY_MS = 60_000
 
@@ -109,8 +107,6 @@ export type HostMessage =
   // The pane's dialog as its screen shows it (null: none there); answerable: buttons may type.
   | { t: "dialog"; pane: string; waitId?: string; dialog: Dialog | null; answerable: boolean }
   | { t: "answered"; pane: string; waitId: string; ok: boolean; reason?: AnswerRefusal }
-  // ended: main took the turn as over (false: it didn't know one was on; the agent's hooks tell)
-  | { t: "interrupted"; pane: string; ok: boolean; ended?: boolean; reason?: InterruptRefusal }
   | { t: "locked"; reason: LockReason }
   | { t: "error"; code: string; message: string }
   | { t: "bye"; reason: ByeReason }
@@ -125,14 +121,6 @@ export type SendRefusal =
   | "not-started"
   | "empty"
   | "multiline" // several lines for a program without bracketed paste: they'd run one by one
-  | "error"
-
-/** Why an interrupt wasn't pressed. */
-export type InterruptRefusal =
-  | "not-allowed" // view-only device
-  | "no-pane"
-  | "not-agent" // no agent leads the pane (Esc into a shell is a raw key)
-  | "not-working" // the agent is between turns: nothing to stop
   | "error"
 
 /** Images a device may attach to a message: what agents read (Claude's Read takes these four). */
@@ -271,10 +259,6 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
         typeof m.seen === "string" &&
         m.seen.length <= SEEN_MAX
         ? { t: "answer", pane: m.pane, waitId: m.waitId, n: m.n, seen: m.seen }
-        : null
-    case "interrupt":
-      return typeof m.pane === "string" && m.pane.length <= 200
-        ? { t: "interrupt", pane: m.pane }
         : null
     case "send":
       return typeof m.pane === "string" &&

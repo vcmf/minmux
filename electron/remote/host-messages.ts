@@ -1,12 +1,7 @@
 // Messages between main and the remote-host worker (docs/design/REMOTE_CONTROL.md). The worker
 // asks; main decides (devices, tokens, PIN) and answers by request id.
 
-import type {
-  AnswerRefusal,
-  InterruptRefusal,
-  RemotePanes,
-  SendRefusal,
-} from "../../src/lib/remote-protocol"
+import type { AnswerRefusal, RemotePanes, SendRefusal } from "../../src/lib/remote-protocol"
 import type { ChatLead } from "../agents/chat-lead"
 import type { TermSnapshot } from "./term-mirror"
 import type { ClientInfo, HostStatus } from "../../src/lib/remote-view"
@@ -37,7 +32,6 @@ export type RpcCall =
   | { op: "snapshot"; pane: string } // starts the pane's tap
   | { op: "keys"; deviceId: string; pane: string; data: string }
   | { op: "answerable"; pane: string } // does this pane's agent take answers by number
-  | { op: "interrupt"; deviceId: string; pane: string } // stop its agent's turn (Esc)
   | {
       op: "answer"
       deviceId: string
@@ -57,7 +51,6 @@ export type RpcResult =
   | { op: "snapshot"; result: TermSnapshot | null | "failed" } // null: no such pane
   | { op: "keys"; result: boolean }
   | { op: "answerable"; result: boolean }
-  | { op: "interrupt"; result: { ok: boolean; ended?: boolean; reason?: InterruptRefusal } }
   | { op: "answer"; result: { ok: boolean; reason?: AnswerRefusal } }
 
 /** Worker → main. */

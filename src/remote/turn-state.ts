@@ -35,9 +35,11 @@ function indexOf(items: ChatItem[]): Index {
 
 const lastUser = (items: ChatItem[]): number => indexOf(items).lastUser
 
-/** When this turn began: the last message you sent (when its transcript says). */
-export function turnStart(items: ChatItem[]): number | undefined {
-  return items[lastUser(items)]?.at
+/** When this turn began (the working bar's timer): the newer of the transcript's last message
+ *  and this phone's own last send to the pane. */
+export function turnStart(items: ChatItem[], sentAt?: number): number | undefined {
+  const at = items[lastUser(items)]?.at
+  return at === undefined ? sentAt : sentAt === undefined ? at : Math.max(at, sentAt)
 }
 
 /** The tool the lead runs now: the latest call of this turn without a result (not an agent). */
@@ -86,7 +88,8 @@ export function agentElapsed(
   const start = call?.at ?? sub?.since
   if (start === undefined) return undefined
   if (state === "running" || state === "background") return Math.max(0, now - start)
-  const end = call?.done
+  // A background call's result comes at once ("launched"): not when the agent ended.
+  const end = call?.agent?.background ? undefined : call?.done
   return end === undefined || call?.at === undefined ? undefined : Math.max(0, end - call.at)
 }
 

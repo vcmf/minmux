@@ -43,6 +43,10 @@ describe("turn state", () => {
       { id: "r", kind: "tool", name: "Read", summary: "a.ts", result: "…" },
     ]
     expect(turnStart(items)).toBe(50)
+    // The phone's own later send (the transcript hasn't caught up): the newer one.
+    expect(turnStart(items, 70)).toBe(70)
+    expect(turnStart(items, 20)).toBe(50)
+    expect(turnStart([], 70)).toBe(70)
     expect(leadTool(items)).toEqual({ name: "Bash", summary: "npm test" })
     expect(leadTool([...items, { id: "i", kind: "interrupted" }])).toBeNull()
     expect(leadTool(items.slice(0, 3))).toBeNull()
@@ -101,6 +105,13 @@ describe("turn state", () => {
     expect(agentElapsed(call(), sub, "done", 9000)).toBeUndefined() // no end time known
     expect(agentElapsed(undefined, sub, "done", 9000)).toBeUndefined()
     expect(agentElapsed(undefined, { ...sub, status: "working" }, "running", 900)).toBe(400)
+    // A background call's instant "launched" result isn't when it ended.
+    const bg = call({
+      done: 1200,
+      result: "launched",
+      agent: { type: "a", description: "", background: true },
+    })
+    expect(agentElapsed(bg, sub, "done", 9000)).toBeUndefined()
     expect(agentElapsed(call({ done: 3000, stopped: true }), undefined, "stopped", 9000)).toBe(2000)
   })
 

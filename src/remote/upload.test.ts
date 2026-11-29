@@ -21,6 +21,8 @@ describe("upload", () => {
     )
     const big = async () => new Response(JSON.stringify({ error: "too-big" }), { status: 413 })
     await expect(uploadImage(png(), big as unknown as typeof fetch)).rejects.toThrow(/too big/)
+    const busy = async () => new Response(JSON.stringify({ error: "busy" }), { status: 429 })
+    await expect(uploadImage(png(), busy as unknown as typeof fetch)).rejects.toThrow(/still being/)
     const down = async () => Promise.reject(new Error("net"))
     await expect(uploadImage(png(), down as unknown as typeof fetch)).rejects.toThrow(/reach/)
     const never = vi.fn()

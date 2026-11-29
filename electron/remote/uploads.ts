@@ -96,18 +96,20 @@ export async function saveUpload(
 /** Removes uploads older than KEEP_RUNS_MS: earlier runs' folders, and files in this run's. */
 export async function sweepUploads(root: string, keep: string, now = Date.now()): Promise<void> {
   const old = async (p: string) => now - (await fs.promises.stat(p)).mtimeMs > KEEP_RUNS_MS
-  try {
-    for (const e of await fs.promises.readdir(root, { withFileTypes: true })) {
-      const p = path.join(root, e.name)
-      if (!e.isDirectory()) continue
-      if (p === keep) {
-        for (const f of await fs.promises.readdir(p))
-          if (await old(path.join(p, f))) await fs.promises.rm(path.join(p, f), { force: true })
-      } else if (await old(p)) await fs.promises.rm(p, { recursive: true, force: true })
-    }
-  } catch {
-    // no folder yet, or one we can't read: nothing to sweep
+  // Each entry on its own: one that can't be read or removed doesn't end the sweep.
+  const each = async (dir: string, f: (p: string, e: fs.Dirent) => Promise<void>) => {
+    const list = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => null)
+    if (!list) return // no folder yet, or one we can't read
+    for (const e of list) await f(path.join(dir, e.name), e).catch(() => {})
   }
+  await each(root, async (p, e) => {
+    if (!e.isDirectory()) return
+    if (p === keep)
+      await each(p, async (f) => {
+        if (await old(f)) await fs.promises.rm(f, { force: true })
+      })
+    else if (await old(p)) await fs.promises.rm(p, { recursive: true, force: true })
+  })
 }
 
 /** A Windows path as WSL sees it ("C:\Users\me\x.png" → "/mnt/c/Users/me/x.png"); null
@@ -117,14 +119,13 @@ export function toWslPath(win: string): string | null {
   return m ? `/mnt/${m[1]!.toLowerCase()}/${m[2]!.replace(/\\/g, "/")}` : null
 }
 
-/** A message for a WSL pane: the images it names in `dir` (this run's uploads, on Windows) as
- *  WSL paths, so the agent inside the distro can open them. Other text is left alone. */
-export function wslUploads(text: string, dir: string): string {
-  const wsl = toWslPath(dir)
+/** A message for a WSL pane: uploaded images under `root` (any run's, on Windows) as WSL paths. */
+export function wslUploads(text: string, root: string): string {
+  const wsl = toWslPath(root)
   if (!wsl) return text
-  const esc = dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const esc = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   return text.replace(
-    new RegExp(`${esc}[\\\\/]([0-9a-f]{24}\\.(?:png|jpg|gif|webp))`, "g"),
-    (_m, name: string) => `${wsl}/${name}`,
+    new RegExp(`${esc}[\\\\/]([\\w-]{1,64})[\\\\/]([0-9a-f]{24}\\.(?:png|jpg|gif|webp))`, "g"),
+    (_m, run: string, name: string) => `${wsl}/${run}/${name}`,
   )
 }

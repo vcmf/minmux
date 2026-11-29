@@ -135,107 +135,56 @@ describe("PaneView", () => {
     expect(screen.getByText(/conversation can't be shown here/)).toBeInTheDocument()
   })
 
-  it("mid-turn: queues messages (edit, remove), sends them as one when the turn ends", () => {
-    const { sent, push, rerender } = setup({ pane: pane({ working: true, status: "working" }) })
-    const box = screen.getByLabelText("Message") as HTMLTextAreaElement
-    expect(box.placeholder).toBe("Queue a message")
-    for (const text of ["open a PR", "tag me", "oops"]) {
-      fireEvent.change(box, { target: { value: text } })
-      fireEvent.click(screen.getByLabelText("Queue message"))
-    }
-    expect(sent.filter((m) => m.t === "send")).toEqual([]) // held here, not sent
-    expect(screen.getByText(/Queued · sent when Claude finishes this turn/)).toBeInTheDocument()
-    const items = screen.getAllByRole("listitem")
-    expect(items).toHaveLength(3)
-    fireEvent.click(within(items[2]!).getByText("Remove"))
-    fireEvent.click(within(screen.getAllByRole("listitem")[1]!).getByText("Edit"))
-    expect(box.value).toBe("tag me")
-    fireEvent.change(box, { target: { value: "tag me as reviewer" } })
-    fireEvent.click(screen.getByLabelText("Queue message"))
-    // The turn ends: the pane list says so, and the queue goes as one message, in order.
-    const free = pane({ status: "idle" })
-    rerender({ pane: free })
-    push({ t: "panes", panes: { tabs: [], panes: [free], stale: false } })
-    const out = sent.filter((m) => m.t === "send")
-    expect(out).toHaveLength(1)
-    expect(out[0]).toMatchObject({ pane: "p", text: "open a PR\ntag me as reviewer" })
-    expect(screen.queryByText(/Queued ·/)).toBeNull()
-  })
-
-  it("a queued message removed is never sent by a flush in the same tick", () => {
-    const listeners = new Set<(m: HostMessage) => void>()
-    const { sent } = setup({
-      pane: pane({ working: true, status: "working" }),
-      subscribe: (fn) => (listeners.add(fn), () => void listeners.delete(fn)),
-    })
-    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "drop me" } })
-    fireEvent.click(screen.getByLabelText("Queue message"))
-    const free = pane({ status: "idle" })
-    act(() => {
-      fireEvent.click(screen.getByText("Remove"))
-      listeners.forEach((f) => f({ t: "panes", panes: { tabs: [], panes: [free], stale: false } }))
-    })
-    expect(sent.filter((m) => m.t === "send")).toEqual([])
-  })
-
-  it("a refused-as-working send waits for a newer list saying free: no resend loop", async () => {
-    const listeners = new Set<(m: HostMessage) => void>()
-    const free = pane({ status: "idle" })
-    const { sent } = setup({
-      pane: free,
-      subscribe: (fn) => (listeners.add(fn), () => void listeners.delete(fn)),
-    })
-    const emit = (m: HostMessage) => act(() => listeners.forEach((f) => f(m)))
-    emit({ t: "panes", panes: { tabs: [], panes: [free], stale: false } }) // the stale list
+  it("mid-turn: write now, send once the agent finishes", () => {
+    setup({ pane: pane({ working: true }) })
+    expect(screen.getByText(/is working\. Write now/)).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "next" } })
-    fireEvent.click(screen.getByLabelText("Send"))
-    const first = sent.filter((m) => m.t === "send")
-    expect(first).toHaveLength(1)
-    emit({ t: "ack", id: first[0]!.id as string, ok: false, reason: "working" })
-    await act(async () => new Promise((r) => setTimeout(r, 5)))
-    expect(sent.filter((m) => m.t === "send")).toHaveLength(1) // held, not resent
-    emit({ t: "panes", panes: { tabs: [], panes: [pane({ working: true })], stale: false } })
-    expect(sent.filter((m) => m.t === "send")).toHaveLength(1)
-    emit({ t: "panes", panes: { tabs: [], panes: [free], stale: false } }) // newer: free
-    const all = sent.filter((m) => m.t === "send")
-    expect(all).toHaveLength(2)
-    expect(all[1]).toMatchObject({ text: "next" })
+    expect(screen.getByLabelText("Send")).toBeDisabled()
   })
 
-  it("a new message never jumps the queue, even when the pane looks free", () => {
-    const { sent, push } = setup() // the pane list says free (it's stale)
-    const box = screen.getByLabelText("Message")
-    fireEvent.change(box, { target: { value: "first" } })
-    fireEvent.click(screen.getByLabelText("Send"))
-    push({ t: "ack", id: sent[sent.length - 1]!.id as string, ok: false, reason: "working" })
-    fireEvent.change(box, { target: { value: "second" } })
-    fireEvent.click(screen.getByLabelText("Send"))
-    expect(sent.filter((m) => m.t === "send")).toHaveLength(1) // queued behind, not sent
-    expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      expect.stringContaining("first"),
-      expect.stringContaining("second"),
-    ])
+  it("the + sheet: Attach an image and Cancel; none for view-only devices", () => {
+    setup()
+    fireEvent.click(screen.getByLabelText("More actions"))
+    const sheet = screen.getByRole("dialog", { name: "More actions" })
+    expect(within(sheet).getByText("Attach an image")).toBeInTheDocument()
+    expect(within(sheet).queryByText(/Stop/)).toBeNull()
+    fireEvent.click(within(sheet).getByText("Cancel"))
+    expect(screen.queryByRole("dialog")).toBeNull()
   })
 
-  it("a message too long to queue with the others stays in the box, with a note", () => {
-    setup({ pane: pane({ working: true, status: "working" }) })
-    const box = screen.getByLabelText("Message") as HTMLTextAreaElement
-    fireEvent.change(box, { target: { value: "a".repeat(9000) } })
-    fireEvent.click(screen.getByLabelText("Queue message"))
-    fireEvent.change(box, { target: { value: "b".repeat(9000) } })
-    fireEvent.click(screen.getByLabelText("Queue message"))
-    expect(screen.getByText(/Too long to queue with the others/)).toBeInTheDocument()
-    expect(box.value).toBe("b".repeat(9000))
-    expect(screen.getAllByRole("listitem")).toHaveLength(1)
+  it("attach: one at a time (the sheet's Attach is off while one uploads)", async () => {
+    let finish: (r: Response) => void = () => {}
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((r) => (finish = r))),
+    )
+    const { r } = setup()
+    const input = r.container.querySelector("input[type=file]") as HTMLInputElement
+    const f = new File([new Uint8Array([1])], "a.png", { type: "image/png" })
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [f] } })
+    })
+    expect(screen.getByText("Attaching…")).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText("More actions"))
+    expect(screen.getByText("Attach an image").closest("button")).toBeDisabled()
+    await act(async () => finish(new Response(JSON.stringify({ path: "/up/a.png" }))))
+    expect(screen.getByText("Attach an image").closest("button")).not.toBeDisabled()
+    vi.unstubAllGlobals()
   })
 
-  it("a send refused as mid-turn is queued, not failed", () => {
-    const { sent, push } = setup()
-    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "next" } })
-    fireEvent.click(screen.getByLabelText("Send"))
-    push({ t: "ack", id: sent[sent.length - 1]!.id as string, ok: false, reason: "working" })
-    expect(screen.getByText(/Queued ·/)).toBeInTheDocument()
-    expect(screen.getByText("next")).toBeInTheDocument()
+  it("an interrupt in the transcript shows as a divider; last and idle, it asks what next", () => {
+    const { push } = setup()
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [
+        { id: "u", kind: "user", text: "go" },
+        { id: "i", kind: "interrupted" },
+      ],
+    })
+    expect(screen.getByText("Interrupted")).toBeInTheDocument()
+    expect(screen.getByText("What should Claude do instead?")).toBeInTheDocument()
   })
 
   it("sub-agents: a row per call, the working bar opens to the agent list", () => {
@@ -301,188 +250,6 @@ describe("PaneView", () => {
     vi.useRealTimers()
   })
 
-  it("stop: asks first, presses Esc via interrupt, puts the queue back in the box", () => {
-    const { sent, push } = setup({
-      pane: pane({ working: true, status: "working" }),
-      machine: "studio-mac",
-    })
-    const box = screen.getByLabelText("Message") as HTMLTextAreaElement
-    for (const text of ["open a PR", "tag me"]) {
-      fireEvent.change(box, { target: { value: text } })
-      fireEvent.click(screen.getByLabelText("Queue message"))
-    }
-    fireEvent.click(screen.getByLabelText("More actions"))
-    expect(screen.getByText("Attach an image")).toBeInTheDocument()
-    expect(screen.getByText("Presses Esc on studio-mac · asks you first")).toBeInTheDocument()
-    fireEvent.click(screen.getByText("Stop Claude"))
-    const dialog = screen.getByRole("dialog", { name: "Stop Claude?" })
-    expect(dialog).toHaveTextContent("Presses Esc in agent-fleet on studio-mac")
-    expect(dialog).toHaveTextContent("Your 2 queued messages move back")
-    fireEvent.click(within(dialog).getByRole("button", { name: "Stop Claude" }))
-    expect(sent[sent.length - 1]).toEqual({ t: "interrupt", pane: "p" })
-    expect(box.value).toBe("open a PR\ntag me")
-    expect(screen.getByText("2 queued messages moved back here")).toBeInTheDocument()
-    expect(screen.getByText("Pressing Esc…")).toBeInTheDocument()
-    // Main says the keys went (it ended the turn then): stopped at once.
-    push({ t: "interrupted", pane: "p", ok: true })
-    expect(screen.getByText("Claude · waiting for you")).toBeInTheDocument()
-    expect(screen.getByText("Interrupted")).toBeInTheDocument()
-    expect(screen.getByText("What should Claude do instead?")).toBeInTheDocument()
-    expect(screen.queryByText("Pressing Esc…")).toBeNull()
-    expect(box.placeholder).toBe("Tell Claude what to do instead")
-    // The transcript's own line for this stop replaces ours: one divider.
-    push({ t: "chat", pane: "p", items: [{ id: "i", kind: "interrupted", seq: 1 }] })
-    expect(screen.getAllByText("Interrupted")).toHaveLength(1)
-  })
-
-  it("stop: an older interrupt line doesn't hide this stop's; a new turn ends the stopped state", () => {
-    const { push, rerender } = setup({ pane: pane({ working: true, status: "working" }) })
-    push({
-      t: "chat",
-      pane: "p",
-      reset: true,
-      items: [
-        { id: "old", kind: "interrupted", seq: 1 },
-        { id: "u", kind: "user", text: "go on", seq: 2 },
-      ],
-    })
-    fireEvent.click(screen.getByLabelText("More actions"))
-    fireEvent.click(screen.getByText("Stop Claude"))
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Claude" }))
-    push({ t: "interrupted", pane: "p", ok: true })
-    expect(screen.getAllByText("Interrupted")).toHaveLength(2) // the old one and this stop's
-    rerender({ pane: pane({ status: "idle" }) })
-    rerender({ pane: pane({ working: true, status: "working" }) }) // its next hook: working again
-    expect(screen.queryByText("Claude · waiting for you")).toBeNull()
-    expect(screen.getAllByText("Interrupted")).toHaveLength(1)
-  })
-
-  it("stop: main didn't know a turn: only 'Esc sent'; after you've written: 'Stopped'", () => {
-    const { push } = setup({ pane: pane({ working: true, status: "working" }) })
-    const press = () => {
-      fireEvent.click(screen.getByLabelText("More actions"))
-      fireEvent.click(screen.getByText("Stop Claude"))
-      fireEvent.click(
-        within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Claude" }),
-      )
-    }
-    press()
-    push({ t: "interrupted", pane: "p", ok: true, ended: false })
-    expect(screen.getByText("Esc sent")).toBeInTheDocument()
-    expect(screen.queryByText("Claude · waiting for you")).toBeNull()
-    expect(screen.queryByText("Interrupted")).toBeNull()
-    press()
-    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "then this" } })
-    fireEvent.click(screen.getByLabelText("Queue message")) // written before the answer
-    push({ t: "interrupted", pane: "p", ok: true, ended: true })
-    expect(screen.getByText("Stopped")).toBeInTheDocument()
-  })
-
-  it("stop with sub-agents running: they keep running, the bar stays, and you can send", () => {
-    const agents = [
-      { id: "a", type: "Explore", status: "working" as const, nth: 0 },
-      { id: "b", type: "plan", status: "working" as const, nth: 0 },
-    ]
-    const { push, sent, rerender, r } = setup({
-      pane: pane({ working: true, status: "working", agents }),
-    })
-    push({
-      t: "chat",
-      pane: "p",
-      reset: true,
-      items: [
-        { id: "u", kind: "user", text: "go", seq: 1 },
-        ...["Explore", "plan"].map((type, i) => ({
-          id: `c${i}`,
-          kind: "tool" as const,
-          name: "Agent",
-          summary: type,
-          agent: { type, description: type },
-          seq: i + 2,
-        })),
-      ],
-    })
-    fireEvent.click(screen.getByLabelText("More actions"))
-    fireEvent.click(screen.getByText("Stop Claude"))
-    const dialog = screen.getByRole("dialog")
-    expect(dialog).not.toHaveTextContent(/sub-agent|background/i) // nothing about sub-agents in the confirm
-    fireEvent.click(within(dialog).getByRole("button", { name: "Stop Claude" }))
-    push({ t: "interrupted", pane: "p", ok: true, ended: true })
-    // Main took the lead's turn as over; its sub-agents still run.
-    rerender({ pane: pane({ status: "working", agents }) })
-    expect(screen.getByText("Claude · waiting for you")).toBeInTheDocument()
-    expect(r.container.querySelectorAll(".agent-call.running")).toHaveLength(2)
-    expect(r.container.querySelectorAll(".agent-call.stopped")).toHaveLength(0)
-    expect(screen.getByRole("button", { name: /^2 background agents/ })).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "stop the agents" } })
-    fireEvent.click(screen.getByLabelText("Send"))
-    expect(sent[sent.length - 1]).toMatchObject({ t: "send", text: "stop the agents" })
-  })
-
-  it("stop with no answer: 'Esc may not have been sent' after a while, or on a reconnect", () => {
-    vi.useFakeTimers()
-    const { rerender } = setup({ pane: pane({ working: true, status: "working" }) })
-    const press = () => {
-      fireEvent.click(screen.getByLabelText("More actions"))
-      fireEvent.click(screen.getByText("Stop Claude"))
-      fireEvent.click(
-        within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Claude" }),
-      )
-    }
-    press()
-    expect(screen.getByText("Pressing Esc…")).toBeInTheDocument()
-    act(() => void vi.advanceTimersByTime(10_000))
-    expect(screen.queryByText("Pressing Esc…")).toBeNull()
-    expect(screen.getByText("Esc may not have been sent.")).toBeInTheDocument()
-    press()
-    rerender({ epoch: 2 }) // a reconnect: the answer won't come
-    expect(screen.queryByText("Pressing Esc…")).toBeNull()
-    expect(screen.getByText("Esc may not have been sent.")).toBeInTheDocument()
-    vi.useRealTimers()
-  })
-
-  it("stop's divider: an old interrupt line (empty chat before) doesn't hide it; its own does", () => {
-    const { push } = setup({ pane: pane({ working: true, status: "working" }) })
-    fireEvent.click(screen.getByLabelText("More actions"))
-    fireEvent.click(screen.getByText("Stop Claude"))
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Claude" }))
-    push({ t: "interrupted", pane: "p", ok: true, ended: true })
-    // The feed (re)starts after the stop: an hour-old interrupt line, seq restarting at 1.
-    const old = Date.now() - 3600_000
-    push({
-      t: "chat",
-      pane: "p",
-      reset: true,
-      items: [{ id: "o", kind: "interrupted", seq: 1, at: old }],
-    })
-    expect(screen.getAllByText("Interrupted")).toHaveLength(2)
-    expect(screen.getByText("What should Claude do instead?")).toBeInTheDocument() // ours
-    push({
-      t: "chat",
-      pane: "p",
-      items: [{ id: "n", kind: "interrupted", seq: 2, at: Date.now() }],
-    })
-    expect(screen.getAllByText("Interrupted")).toHaveLength(2) // the old one and this stop's own
-    expect(screen.queryByText("What should Claude do instead?")).toBeNull() // ours is gone
-  })
-
-  it("stop refused: says why; view-only devices get no actions", () => {
-    const { push } = setup({ pane: pane({ working: true, status: "working" }) })
-    fireEvent.click(screen.getByLabelText("More actions"))
-    fireEvent.click(screen.getByText("Stop Claude"))
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Claude" }))
-    push({ t: "interrupted", pane: "p", ok: false, reason: "not-working" })
-    expect(screen.getByText("It had already stopped.")).toBeInTheDocument()
-    expect(screen.queryByText("Interrupted")).toBeNull()
-  })
-
-  it("no Stop when the agent isn't working; view-only: no more-actions button", () => {
-    setup()
-    fireEvent.click(screen.getByLabelText("More actions"))
-    expect(screen.queryByText("Stop Claude")).toBeNull()
-    expect(screen.getByText("Attach an image")).toBeInTheDocument()
-  })
-
   it("attach: a path with spaces goes quoted", async () => {
     const fetchMock = vi.fn(
       async () => new Response(JSON.stringify({ path: "C:\\Users\\John Smith\\up\\a.png" })),
@@ -535,6 +302,7 @@ describe("PaneView", () => {
 
   it("view-only and unavailable panes", () => {
     const { push } = setup({ permission: "view", pane: pane({ kind: "shell", agent: undefined }) })
+    expect(screen.queryByLabelText("More actions")).toBeNull()
     expect(screen.getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true")
     fireEvent.click(screen.getByRole("tab", { name: "Chat" }))
     expect(screen.getByLabelText("Message")).toBeDisabled()

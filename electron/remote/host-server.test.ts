@@ -101,7 +101,6 @@ describe("remote host server", () => {
   let untapped: string[]
   let keys: string[]
   let answers: { n: number; seen: string; deadline: number }[]
-  let interrupts: string[]
 
   beforeEach(async () => {
     port = await freePort()
@@ -119,7 +118,6 @@ describe("remote host server", () => {
     untapped = []
     keys = []
     answers = []
-    interrupts = []
     host = new RemoteHost({
       fork: () => {
         const handlers: { message: ((m: FromHost) => void)[]; exit: (() => void)[] } = {
@@ -181,10 +179,6 @@ describe("remote host server", () => {
       send: async (deviceId, pane, text, id) => {
         sent.push({ deviceId, pane, text, id })
         return { ok: true }
-      },
-      interrupt: async (_d, pane) => {
-        interrupts.push(pane)
-        return pane === "idle" ? { ok: false, reason: "not-working" } : { ok: true, ended: true }
       },
     })
     host.apply({ port, staticDir: dir, uploadDir: path.join(dir, "uploads", "run") })
@@ -904,39 +898,6 @@ describe("remote host server", () => {
     await until(() => v.got.some((m) => m.t === "ack"))
     expect(v.got.find((m) => m.t === "ack")).toMatchObject({ ok: false, reason: "not-allowed" })
     expect(sent).toHaveLength(1)
-  })
-
-  it("interrupt: relayed to main for a listed pane; view-only devices refused here", async () => {
-    host.setPanes({
-      tabs: [{ id: "t", title: "t" }],
-      panes: ["busy1", "idle"].map((id) => ({
-        id,
-        tab: "t",
-        title: id,
-        kind: "agent" as const,
-        status: "working" as const,
-        started: true,
-      })),
-      stale: false,
-    })
-    const cookie = await approve()
-    const s = await hello(cookie)
-    for (const pane of ["busy1", "idle", "nope"])
-      s.ws.send(JSON.stringify({ t: "interrupt", pane }))
-    await until(() => s.got.filter((m) => m.t === "interrupted").length === 3)
-    expect(s.got.filter((m) => m.t === "interrupted")).toEqual([
-      { t: "interrupted", pane: "busy1", ok: true, ended: true },
-      { t: "interrupted", pane: "idle", ok: false, reason: "not-working" },
-      { t: "interrupted", pane: "nope", ok: false, reason: "no-pane" },
-    ])
-    expect(interrupts).toEqual(["busy1", "idle"])
-
-    table.setPermission(table.list()[0]!.id, "view")
-    const v = await hello(cookie)
-    v.ws.send(JSON.stringify({ t: "interrupt", pane: "busy1" }))
-    await until(() => v.got.some((m) => m.t === "interrupted"))
-    expect(v.got.find((m) => m.t === "interrupted")).toMatchObject({ reason: "not-allowed" })
-    expect(interrupts).toHaveLength(2)
   })
 
   it("upload: an image from our page and a device that may send, saved with a random name", async () => {

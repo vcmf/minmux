@@ -15,9 +15,7 @@ import { answerKeys, dialogSignature, parseDialog } from "./agents/answers"
 import type { TermSnapshot } from "./remote/term-mirror"
 import { ASSUMED_TURN_MS, TurnTracker } from "./remote/turns"
 import { WaitTracker } from "./remote/waits"
-import { interruptRefusal, pressInterrupt } from "./remote/interrupts"
 import { wslUploads } from "./remote/uploads"
-import { assumesStop } from "./agents/interrupt"
 import { DeviceTable, PENDING_MS, type SetPinResult } from "./remote/devices"
 import { RemoteHost, type Decision, type HostProc } from "./remote/host-client"
 import { createApprovals, type ApprovalRequest } from "./remote/approvals"
@@ -213,42 +211,10 @@ export function setupRemoteControl(deps: RemoteControlDeps) {
       send("remote:typed", pane, name)
       return true
     },
-    // Stop: a "send" device may press the agent's interrupt key in an agent pane mid-turn, and
-    // nothing else (any other key needs "keys").
-    interrupt: async (deviceId, pane) => {
-      const t = await devices()
-      const x = lastPanes?.panes.find((p) => p.id === pane)
-      const no = interruptRefusal({
-        permission: t.permissionOf(deviceId),
-        listed: !!x,
-        agent: !!x && isAgentPane(x),
-        working: turns.turn(pane) !== "between" || waits.asking(pane),
-      })
-      if (no) return { ok: false, reason: no }
-      const agent = x?.agent ?? deps.leadOf?.(pane)?.agent
-      const r = await pressInterrupt(
-        {
-          write: (p, data) => deps.writePty?.(p, data) ?? false,
-          typed: (p, data) => localKeys(p, data),
-          // Codex and OpenCode end the turn themselves (a hook); the phone says "Esc sent".
-          stopped: (p) => {
-            if (!assumesStop(agent)) return false
-            const ended = turns.interrupted(p)
-            askingChanged()
-            return ended
-          },
-        },
-        pane,
-        agent,
-      )
-      if (!r.ok) return { ok: false, reason: "error" }
-      const name = t.list().find((d) => d.id === deviceId)?.name ?? "a device"
-      send("remote:typed", pane, name)
-      return { ok: true, ended: r.ended }
-    },
     send: async (deviceId, pane, text, id) => {
       // An image attached for an agent inside WSL: the path it can open there.
-      if (deps.wslPane?.(pane)) text = wslUploads(text, uploadDir())
+      if (deps.wslPane?.(pane))
+        text = wslUploads(text, path.join(deps.configDir(), "remote-uploads"))
       const r = await sender.send(deviceId, pane, text, id)
       if (r.ok) {
         const name = (await devices()).list().find((d) => d.id === deviceId)?.name ?? "a device"

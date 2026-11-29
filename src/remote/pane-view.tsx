@@ -1,22 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Browser, Lightning } from "@phosphor-icons/react"
 import type { ChatItem, ChatQuestion } from "../lib/remote-chat"
-import type {
-  HostMessage,
-  InterruptRefusal,
-  Permission,
-  RemotePane,
-  RemoteSubAgent,
-} from "../lib/remote-protocol"
+import type { HostMessage, Permission, RemotePane, RemoteSubAgent } from "../lib/remote-protocol"
 import { formatTokens } from "../lib/tokens"
-import {
-  applyChat,
-  emptyChat,
-  joinQueued,
-  queuedFor,
-  refusalText,
-  type ChatState,
-} from "./chat-state"
+import { applyChat, emptyChat, refusalText, type ChatState } from "./chat-state"
 import type { Outbox } from "./outbox"
 import {
   agentElapsed,
@@ -44,21 +31,9 @@ export interface PaneViewProps {
   subscribe: (fn: (m: HostMessage) => void) => () => void
   outbox: Outbox
   onBack: () => void
-  machine?: string // the computer's name (the Stop sheet says where Esc is pressed)
 }
 
 const AGENT: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" }
-
-const STOP_WAIT_MS = 10_000 // no answer to a stop by then: it may not have gone
-const STOP_SKEW_MS = 30_000 // the computer's clock against this one's, for its interrupt line
-
-const STOP_REFUSED: Record<InterruptRefusal, string> = {
-  "not-allowed": "This device can only view. Change it in minmux's Settings.",
-  "no-pane": "That pane is gone.",
-  "not-agent": "No agent runs in this pane.",
-  "not-working": "It had already stopped.",
-  error: "Couldn't press Esc there.",
-}
 
 /** The time now, ticking each second while `on` (elapsed times on screen). */
 function useNow(on: boolean): number {
@@ -82,32 +57,16 @@ export function PaneView({
   subscribe,
   outbox,
   onBack,
-  machine,
 }: PaneViewProps) {
   const [chat, setChat] = useState<ChatState>(emptyChat)
   const out = outbox.out
   const [draft, setDraft] = useState("")
-  const [sheet, setSheet] = useState<null | "actions" | "stop">(null)
-  // A stop from here: pressing (asked main), then stopped once main says the keys went (it ends
-  // the turn then). `afterSeq`: the newest item's place then (the transcript's own divider for
-  // this stop comes after it).
-  const [stop, setStop] = useState<{
-    phase: "pressing" | "stopped"
-    afterSeq: number
-    at: number // when it was pressed (this page's clock)
-  } | null>(null)
-  const stopped = stop?.phase === "stopped"
-  const stopRef = useRef(stop)
-  stopRef.current = stop
-  const [stopNote, setStopNote] = useState("") // why a stop or a queue was refused
-  const [notice, setNotice] = useState("") // "Esc sent", "Stopped": said, not an error
-  const [moved, setMoved] = useState(0) // queued messages put back into the box by a stop
+  const [sheet, setSheet] = useState(false) // the "+" sheet
   const [images, setImages] = useState<{ path: string; name: string }[]>([])
   const [attachNote, setAttachNote] = useState("")
+  const attaching = attachNote === "Attaching…"
   const [agentsOpen, setAgentsOpen] = useState(false)
   const file = useRef<HTMLInputElement>(null)
-  const chatRef = useRef(chat)
-  chatRef.current = chat
   const list = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
@@ -119,45 +78,9 @@ export function PaneView({
     () =>
       subscribe((m) => {
         if (m.t === "chat" && m.pane === pane.id) setChat((s) => applyChat(s, m))
-        if (m.t === "interrupted" && m.pane === pane.id) {
-          // Stopped once main ended the turn; it may not have known one (the agent's hooks tell),
-          // or you've written since (only a note then).
-          const ended = m.ok && m.ended !== false
-          const asked = !!stopRef.current
-          setStop((st) => (ended && st ? { ...st, phase: "stopped" } : null))
-          setStopNote(m.ok ? "" : STOP_REFUSED[m.reason ?? "error"])
-          setNotice(!m.ok ? "" : !ended ? "Esc sent" : asked ? "" : "Stopped")
-        }
       }),
     [subscribe, pane.id],
   )
-
-  // No answer to a stop (the link dropped, or it's slow): say so rather than "Pressing" forever.
-  const pressing = stop?.phase === "pressing"
-  useEffect(() => {
-    if (!pressing) return
-    const t = setTimeout(() => {
-      setStop((st) => (st?.phase === "pressing" ? null : st))
-      setStopNote("Esc may not have been sent.")
-    }, STOP_WAIT_MS)
-    return () => clearTimeout(t)
-  }, [pressing])
-  const link = useRef({ online, epoch })
-  useEffect(() => {
-    if (link.current.online === online && link.current.epoch === epoch) return
-    link.current = { online, epoch }
-    if (stopRef.current?.phase === "pressing") {
-      setStop(null)
-      setStopNote("Esc may not have been sent.")
-    }
-  }, [online, epoch])
-
-  // A new turn (from the computer, or your next message): the stop is behind us.
-  const wasWorking = useRef(!!pane.working)
-  useEffect(() => {
-    if (pane.working && !wasWorking.current) setStop((st) => (st?.phase === "stopped" ? null : st))
-    wasWorking.current = !!pane.working
-  }, [pane.working])
 
   // Chat for an agent pane, the terminal for a shell; either can be switched to.
   const [view, setView] = useState<"chat" | "terminal">(pane.kind === "agent" ? "chat" : "terminal")
@@ -172,9 +95,7 @@ export function PaneView({
   const agentName = AGENT[pane.agent ?? ""] ?? "The agent"
   const asking = !!pane.asking
   const working = !!pane.working && !asking // main sets it for agent panes only
-  // Mid-turn a message waits on this page (queued) and goes when the turn ends.
-  const canSend = permission !== "view" && online && pane.started && !asking
-  const queued = queuedFor(out, pane.id)
+  const canSend = permission !== "view" && online && pane.started && !asking && !working
   const items = chat.items
   const running = liveAgents(pane, items)
   const matched = matchAgents(pane.agents, items)
@@ -203,61 +124,26 @@ export function PaneView({
       ),
     [items, matched, paneWorking, pane.color, agentName],
   )
-  // One divider per stop: ours until the transcript's own line for it comes (by its time, which
-  // survives a feed that started over; by its place when it has none).
-  const localDivider =
-    stopped &&
-    !items.some(
-      (i) =>
-        i.kind === "interrupted" &&
-        (i.at !== undefined ? i.at >= stop.at - STOP_SKEW_MS : (i.seq ?? -1) > stop.afterSeq),
-    )
-  const canStop = permission !== "view" && online && pane.kind === "agent" && (working || asking)
   const canAttach = permission !== "view" && pane.started && pane.kind !== "ssh"
 
   useLayoutEffect(() => {
     const el = list.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [chat.items, out, localDivider])
+  }, [chat.items, out])
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const body = draft.trim()
     const text = [body, ...images.map((i) => quotePath(i.path))].filter(Boolean).join(" ")
     if (!text || !canSend) return
-    // Behind what's already queued (or held after a mid-turn refusal): never ahead of it.
-    if (pane.working || outbox.mustQueue(pane.id)) {
-      if (!outbox.queue(pane.id, text, pane.paste)) {
-        setStopNote("Too long to queue with the others: send it after this turn.")
-        return // the text stays in the box
-      }
-    } else outbox.enqueue(pane.id, text)
-    setStopNote("")
-    setNotice("")
+    outbox.enqueue(pane.id, text)
     setDraft("")
     setImages([])
-    setMoved(0)
-    setStop(null)
     stick.current = true
   }
 
-  const confirmStop = () => {
-    // Queued messages come back into the box first: once the turn ends they'd go on their own.
-    const back = outbox.takeQueued(pane.id)
-    if (back.length) {
-      setDraft((d) => joinQueued([...back, d.trim()].filter(Boolean), pane.paste))
-      setMoved(back.length)
-    }
-    setSheet(null)
-    setStopNote("")
-    setNotice("")
-    if (send({ t: "interrupt", pane: pane.id }))
-      setStop({ phase: "pressing", afterSeq: items[items.length - 1]?.seq ?? -1, at: Date.now() })
-    else setStopNote(STOP_REFUSED.error)
-  }
-
   const attach = async (f: File | undefined) => {
-    if (!f) return
+    if (!f || attaching) return
     setAttachNote("Attaching…")
     try {
       const path = await uploadImage(f)
@@ -296,22 +182,18 @@ export function PaneView({
           <span className="pane-title">{pane.title}</span>
           <span className="pane-status">
             <span
-              className={`dot ${stopped ? "wait" : pane.status === "working" ? "run" : pane.status === "waiting" ? "wait" : "idle"}`}
+              className={`dot ${pane.status === "working" ? "run" : pane.status === "waiting" ? "wait" : "idle"}`}
               style={
-                pane.status === "working" && !stopped && pane.color
-                  ? { background: pane.color }
-                  : undefined
+                pane.status === "working" && pane.color ? { background: pane.color } : undefined
               }
             />
             <span className="pane-status-text">
               {pane.agent ? `${agentName} · ` : ""}
-              {stopped
-                ? "waiting for you"
-                : pane.status === "waiting"
-                  ? "needs you"
-                  : pane.status === "working" && running.length
-                    ? `working · ${agentsLabel(running.length)}`
-                    : pane.status}
+              {pane.status === "waiting"
+                ? "needs you"
+                : pane.status === "working" && running.length
+                  ? `working · ${agentsLabel(running.length)}`
+                  : pane.status}
             </span>
           </span>
         </span>
@@ -372,9 +254,8 @@ export function PaneView({
             </p>
           )}
           {itemViews}
-          {localDivider && <Interrupted ask={agentName} />}
           {out
-            .filter((o) => o.pane === pane.id && (o.state === "sending" || o.state === "failed"))
+            .filter((o) => o.pane === pane.id && o.state !== "sent")
             .map((o) => (
               <div key={o.id} className={`msg user pending ${o.state}`}>
                 <div className="text">{o.text}</div>
@@ -395,32 +276,6 @@ export function PaneView({
                 </div>
               </div>
             ))}
-          {queued.length > 0 && (
-            <div className="queued" role="list" aria-label="Queued messages">
-              <span className="queued-label">
-                Queued · sent when {pane.agent ? agentName : "it"} finishes this turn
-              </span>
-              {queued.map((o) => (
-                <div key={o.id} className="queued-item" role="listitem">
-                  <div className="queued-text">{o.text}</div>
-                  <div className="queued-actions">
-                    <button
-                      onClick={() => {
-                        outbox.discard(o.id)
-                        setDraft((d) => (d.trim() ? `${d.trim()}\n${o.text}` : o.text))
-                        box.current?.focus()
-                      }}
-                    >
-                      <EditIcon /> Edit
-                    </button>
-                    <button onClick={() => outbox.discard(o.id)}>
-                      <XIcon /> Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
 
@@ -437,27 +292,19 @@ export function PaneView({
           openTerminal={() => setView("terminal")}
         />
       )}
-      {/* While it works; after a stop, while its sub-agents still run (they go on through Esc). */}
-      {((working && !stopped) || (stopped && running.length > 0)) && (
+      {working && (
         <AgentsBar
           pane={pane}
-          lead={stopped ? "waiting for you" : undefined}
           items={items}
+          sentAt={lastSentAt(out, pane.id)}
           open={agentsOpen}
           toggle={() => setAgentsOpen((v) => !v)}
           agentName={agentName}
         />
       )}
-      {(stop?.phase === "pressing" || stopNote || notice || moved > 0 || attachNote) && (
+      {(working || attachNote) && (
         <div className="compose-notes" role="status">
-          {stop?.phase === "pressing" && <span>Pressing Esc…</span>}
-          {stopNote && <span className="warn">{stopNote}</span>}
-          {notice && <span>{notice}</span>}
-          {moved > 0 && (
-            <span>
-              {moved === 1 ? "1 queued message" : `${moved} queued messages`} moved back here
-            </span>
-          )}
+          {working && <span>{agentName} is working. Write now, send once it finishes.</span>}
           {attachNote && (
             <span className={attachNote.endsWith("…") ? "" : "warn"}>{attachNote}</span>
           )}
@@ -480,12 +327,12 @@ export function PaneView({
         </div>
       )}
       <div className="compose-row">
-        {(canAttach || canStop) && (
+        {canAttach && (
           <button
             className="more"
             aria-label="More actions"
             aria-haspopup="dialog"
-            onClick={() => setSheet("actions")}
+            onClick={() => setSheet(true)}
           >
             <svg
               width="20"
@@ -511,13 +358,9 @@ export function PaneView({
                 ? "View only"
                 : !pane.started
                   ? "Not started on the computer"
-                  : stopped
-                    ? `Tell ${agentName} what to do instead`
-                    : working
-                      ? "Queue a message"
-                      : pane.kind === "agent"
-                        ? `Message ${agentName}…`
-                        : "A line for this shell…"
+                  : pane.kind === "agent"
+                    ? `Message ${agentName}…`
+                    : "A line for this shell…"
             }
             rows={1}
             disabled={permission === "view" || !pane.started}
@@ -525,7 +368,7 @@ export function PaneView({
           />
           <button
             className="send"
-            aria-label={pane.working ? "Queue message" : "Send"}
+            aria-label="Send"
             disabled={!canSend || (!draft.trim() && !images.length)}
           >
             <svg
@@ -555,14 +398,15 @@ export function PaneView({
         }}
       />
 
-      {sheet === "actions" && (
-        <Sheet label="More actions" close={() => setSheet(null)}>
+      {sheet && (
+        <Sheet label="More actions" close={() => setSheet(false)}>
           <div className="sheet-group">
             {canAttach && (
               <button
                 className="sheet-item"
+                disabled={attaching}
                 onClick={() => {
-                  setSheet(null)
+                  setSheet(false)
                   file.current?.click()
                 }}
               >
@@ -572,93 +416,29 @@ export function PaneView({
                 <span className="sheet-text">
                   <span className="sheet-title">Attach an image</span>
                   <span className="sheet-sub">
-                    From your photos or the camera, added to your message
+                    {attaching
+                      ? "One is being attached now"
+                      : "From your photos or the camera, added to your message"}
                   </span>
                 </span>
-              </button>
-            )}
-            {canStop && (
-              <button className="sheet-item" onClick={() => setSheet("stop")}>
-                <span className="sheet-icon stop">
-                  <span className="stop-square" />
-                </span>
-                <span className="sheet-text">
-                  <span className="sheet-title red">Stop {agentName}</span>
-                  <span className="sheet-sub">
-                    Presses Esc on {machine || "the computer"} · asks you first
-                  </span>
-                </span>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="var(--dim)"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden
-                >
-                  <path d="M9 6l6 6-6 6" />
-                </svg>
               </button>
             )}
           </div>
-          <button className="sheet-cancel" onClick={() => setSheet(null)}>
+          <button className="sheet-cancel" onClick={() => setSheet(false)}>
             Cancel
           </button>
-        </Sheet>
-      )}
-      {sheet === "stop" && (
-        <Sheet label={`Stop ${agentName}?`} close={() => setSheet(null)}>
-          <div className="stop-body">
-            <span className="stop-label">
-              <span className="stop-square small" />
-              Interrupt
-            </span>
-            <h2 className="stop-title">Stop {agentName}?</h2>
-            <p>
-              Presses Esc in <span className="mono">{pane.title}</span> on{" "}
-              {machine || "the computer"}. {agentName} stops where it is; nothing it already changed
-              is undone.
-            </p>
-            {queued.length > 0 && (
-              <p className="stop-queued">
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  aria-hidden
-                >
-                  <path d="M4 7h16M4 12h16M4 17h10" />
-                </svg>
-                Your{" "}
-                {queued.length === 1
-                  ? "queued message moves"
-                  : `${queued.length} queued messages move`}{" "}
-                back into the message box, so you can change {queued.length === 1 ? "it" : "them"}{" "}
-                before sending.
-              </p>
-            )}
-          </div>
-          <div className="stop-actions">
-            <button className="stop-confirm" onClick={confirmStop} disabled={!canStop}>
-              <span className="stop-square dark" />
-              Stop {agentName}
-            </button>
-            <button className="stop-keep" onClick={() => setSheet(null)}>
-              Keep working
-            </button>
-          </div>
         </Sheet>
       )}
     </div>
   )
 }
+
+/** When this phone last sent the pane a message (its outbox keeps the recent ones). */
+const lastSentAt = (out: Outbox["out"], pane: string): number | undefined =>
+  out.reduce<number | undefined>(
+    (t, o) => (o.pane === pane && o.state !== "failed" && (t === undefined || o.at > t) ? o.at : t),
+    undefined,
+  )
 
 /** A bottom sheet over the page; a tap outside or Escape closes it. */
 function Sheet({
@@ -695,6 +475,7 @@ function Sheet({
 function AgentsBar({
   pane,
   items,
+  sentAt,
   open,
   toggle,
   agentName,
@@ -703,13 +484,14 @@ function AgentsBar({
   pane: RemotePane
   lead?: string // what the lead does when it isn't working (stopped: "waiting for you")
   items: ChatItem[]
+  sentAt?: number // this phone's last message to the pane
   open: boolean
   toggle: () => void
   agentName: string
 }) {
   const now = useNow(true) // shown only while something runs: its times tick, not the page's
   const running = liveAgents(pane, items)
-  const start = turnStart(items)
+  const start = turnStart(items, sentAt)
   const tool = leadTool(items)
   const color = pane.color ?? "var(--accent)"
   const { callOf } = matchAgents(pane.agents, items)
@@ -945,24 +727,6 @@ function ImageIcon({ size }: { size: number }) {
       <rect x="3" y="4" width="18" height="16" rx="3" />
       <circle cx="9" cy="10" r="1.6" />
       <path d="M21 16l-5-5-9 9" />
-    </svg>
-  )
-}
-
-function EditIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
     </svg>
   )
 }

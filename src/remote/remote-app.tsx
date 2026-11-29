@@ -181,7 +181,6 @@ function Connected() {
 
   // Unsent messages live here, above any pane screen (acks and resends survive going back).
   const outbox = useOutbox(send, subscribe, link.state === "open", epoch)
-  const lastMachine = useRef("") // its name, kept while reconnecting
 
   switch (link.state) {
     case "no-access":
@@ -219,7 +218,6 @@ function Connected() {
       )
   }
   const machine = link.state === "open" ? link.machine : ""
-  if (machine) lastMachine.current = machine
   return (
     <div className="app">
       {link.state === "reconnecting" && (
@@ -246,7 +244,6 @@ function Connected() {
             subscribe={subscribe}
             outbox={outbox}
             onBack={back}
-            machine={lastMachine.current}
           />
         )}
       />

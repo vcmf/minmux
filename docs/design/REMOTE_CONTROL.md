@@ -475,50 +475,41 @@ matrix, apart from the renderer's reducer and its known flaw. Main feeds it ever
   `snippet`, `pr`; `RemoteTab.sub`). Not on the phone (yet): the sidebar's lines for the folder
   an agent works in when it isn't the shell's ("in …", "edits …") and their PRs.
 
-**As built, the chat's next round (2026-11-28):**
+**As built, the chat's next round (2026-11-28/29):**
 
-- **Sub-agents.** A sub-agent call (Claude's `Task` / `Agent`, OpenCode's `task`) is a chat item
-  with its type and description; the transcript's line times give its start and end (`at`,
-  `done`). It shows as a 44px row: a ring while running, a check when done, "stopped" when an
-  interrupt cut it. The list above the message box comes from the desktop's agent graph: each
-  pane's lead sends its current tool and its sub-agents (type, status, tool, output tokens) in
+- **Sub-agents.** A sub-agent call (Claude's `Task` / `Agent`, OpenCode's `task`; the tool names
+  live in `agents/subagent-call.ts`) is a chat item with its type and description; the
+  transcript's line times give its start and end (`at`, `done`). It shows as a 44px row: a ring
+  while running, a check when done, "stopped" only when its own result says the user cut it
+  short. The list above the message box comes from the desktop's agent graph: each pane's lead
+  sends its current tool and its sub-agents (type, status, tool, output tokens, depth) in
   `RemotePane.agents`, built with the rest of the pane list (same push, same throttle; the
-  renderer stamps when it first saw each one, only while a device is connected). Elapsed times
-  prefer the call's transcript time; the "main" row's current tool is the turn's last call
-  without a result. Running sub-agents are listed first (12 at most). A row and its list entry
-  share one state: a top-level sub-agent is paired with its call (the nth call of its type, n
-  its place by start, sent with it); the graph says whether it still runs, the transcript
-  whether its own call was cut short. A finished
-  one shows a duration only when the transcript has its end.
-- **Queued messages.** Mid-turn, Send stays on ("Queue a message"): the message waits in the
-  phone's outbox, editable, and goes when the pane list says the turn is over. Several queued
-  ones go as one message, in order (one turn takes one message; main still refuses mid-turn
-  sends, so nothing changes there). A send refused as "working" (the phone hadn't heard yet)
-  is queued too. The same for all three agents: the phone holds them, not the agent.
-- **Stop.** `interrupt { pane }` → `interrupted { pane, ok, reason? }`. The worker refuses view
-  devices and unlisted panes; main checks the device may send, an agent leads the pane and its
-  turn is on (or a dialog is up), then presses its interrupt keys (`agents/interrupt.ts`: one
-  Esc for Claude and Codex, Esc twice 150 ms apart for OpenCode, whose first Esc only arms).
-  They count as one desktop key for the wait tracker. Claude fires no hook on Esc, so once the
-  key is written main takes the lead's turn as over in the turn tracker. Codex (its Interrupt
-  hook) and OpenCode (idle) end theirs themselves, and the phone says "Esc sent" till then.
-  Esc stops only the lead: its sub-agents and background agents run on (the user asks the lead to stop them), and
-  the pane takes a message meanwhile, as Claude Code's live prompt does ("Waiting for N
-  background agents"); the next turn counts sub-agents again as usual. A pane the tracker
-  doesn't know stays unknown, and the answer says no turn was ended (the phone then only says
-  "Esc sent"). If the agent didn't stop, its next hook puts the turn back on; the wait tracker is unchanged and still keeps a message's Enter from answering a
-  dialog. The phone moves queued messages back into the box before it sends the interrupt and
-  shows the stop (header, divider) as soon as main answers `ok`; the transcript's own line for
-  that stop then replaces the phone's divider. Claude's
-  `[Request interrupted by user…]` and Codex's `turn_aborted` are an "interrupted" chat item.
-- **Attach an image.** `POST /api/upload` on the worker: our page's Origin, an approved device
-  that may send, `image/png|jpeg|gif|webp` whose first bytes agree, at most 10 MB, one at a time
-  per device. Saved as `configDir()/remote-uploads/<run>/<random>.<ext>` (0600, folder 0700);
-  earlier runs' folders go after a week. The message carries the path: Claude Code and Codex
-  both read an image from a path in the prompt. Not for ssh panes (the file is on this
-  machine). A path with spaces is quoted. For a WSL pane, main rewrites this run's upload paths
-  in the message to `/mnt/<drive>/…`.
-- The Skill tool shows Phosphor's Lightning, the Artifact tool its Browser icon.
+  renderer stamps when it first saw each one, only while a device is connected). Running ones
+  are listed first, 12 at most. A row and its list entry share one state: a top-level sub-agent
+  is paired with the nth call of its type, n its place by start (sent with it, as the list is
+  reordered); the graph says whether it still runs. Elapsed times prefer the transcript's; a
+  finished one shows a duration only when its end is known (a background call's instant
+  "launched" result isn't one). The bar's timer starts at the newer of the transcript's last
+  message and this phone's own last send. The header reads "Claude · working · 2 agents".
+- **Interrupted, in history.** Claude's `[Request interrupted by user…]` and Codex's
+  `turn_aborted` (reason "interrupted") show as a red "Interrupted" divider; the last one, with
+  the agent idle, asks "What should Claude do instead?".
+- **Attach an image** (the "+" sheet, its only item for now). `POST /api/upload` on the worker:
+  our page's Origin, an approved device that may send, `image/png|jpeg|gif|webp` whose first
+  bytes agree, at most 10 MB (an oversize body is drained, so the page hears 413), one at a time
+  per device ("busy" otherwise; the sheet's item is off meanwhile). Saved as
+  `configDir()/remote-uploads/<run>/<random>.<ext>` (0600, folder 0700); week-old uploads are
+  swept at start and hourly. The message carries the path, quoted when it has spaces: Claude
+  Code and Codex both read an image from a path in the prompt. Not for ssh panes (the file is
+  on this machine). For a WSL pane, main rewrites upload paths in the message to
+  `/mnt/<drive>/…`.
+- The Skill tool shows Phosphor's Lightning, the Artifact tool its Browser icon; tool and agent
+  rows turn Geist Mono's ligatures off (`-- --` stays two dashes).
+- **Deferred: queued messages and Stop.** Built and reviewed in this round, then cut: the
+  phone-side queue and a screen- or hook-based stop kept finding edge cases. They come back in a
+  simpler design that leans on the agent's own mid-turn queue. Meanwhile Send stays off while
+  the agent works (as before); a device with the keys permission queues and stops from the
+  Terminal view's keys bar (Enter, Esc).
 
 ## Remote in the sidebar (2026-11-28)
 
