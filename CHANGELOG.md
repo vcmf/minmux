@@ -3,6 +3,13 @@
 What changed in each minmux release, newest first. Generated from the pull request titles by
 [git-cliff](https://git-cliff.org): edit `cliff.toml`, not this file.
 
+## [0.1.75](https://github.com/vcmf/minmux/releases/tag/v0.1.75) - 2026-11-29
+
+### Added
+
+- Sub-agents, image attach and tool icons on the phone ([#270](https://github.com/vcmf/minmux/pull/270))
+- List remote machines as the sidebar's last section ([#269](https://github.com/vcmf/minmux/pull/269))
+
 ## [0.1.74](https://github.com/vcmf/minmux/releases/tag/v0.1.74) - 2026-11-28
 
 ### Added
