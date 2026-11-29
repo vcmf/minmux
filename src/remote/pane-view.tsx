@@ -144,7 +144,7 @@ export function PaneView({
     e.preventDefault()
     const body = draft.trim()
     const text = [body, ...images.map((i) => quotePath(i.path))].filter(Boolean).join(" ")
-    if (!text || !canSend) return
+    if (!text || !canSend || attaching) return
     outbox.enqueue(pane.id, text)
     if (!attaching) setAttachNote("")
     setDraft("")
@@ -380,7 +380,7 @@ export function PaneView({
           <button
             className="send"
             aria-label="Send"
-            disabled={!canSend || (!draft.trim() && !images.length)}
+            disabled={!canSend || attaching || (!draft.trim() && !images.length)}
           >
             <svg
               width="18"

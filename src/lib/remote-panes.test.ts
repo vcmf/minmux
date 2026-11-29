@@ -260,3 +260,30 @@ describe("many sub-agents", () => {
     expect(list[0]!.type).toBe("general-purpose")
   })
 })
+
+describe("sub-agent subtrees", () => {
+  it("a done parent with a running child goes first, the child right under it", () => {
+    const evs: AgentEvent[] = [
+      { event: "SessionStart", sessionId: "s1", paneId: "a" },
+      { event: "UserPromptSubmit", sessionId: "s1", paneId: "a" },
+      { event: "SubagentStart", sessionId: "s1", paneId: "a", agentId: "done1" },
+      { event: "SubagentStop", sessionId: "s1", paneId: "a", agentId: "done1" },
+      { event: "SubagentStart", sessionId: "s1", paneId: "a", agentId: "par" },
+      {
+        event: "SubagentStart",
+        sessionId: "s1",
+        paneId: "a",
+        agentId: "kid",
+        parentAgentId: "par",
+      },
+      { event: "SubagentStop", sessionId: "s1", paneId: "a", agentId: "par" },
+    ]
+    const agents = graph(evs)
+    const list = remoteSubAgents(agents, agents.nodes["root:s1"]!)
+    expect(list.map((a) => [a.id, a.status, a.depth])).toEqual([
+      ["par", "done", undefined],
+      ["kid", "working", 2],
+      ["done1", "done", undefined],
+    ])
+  })
+})

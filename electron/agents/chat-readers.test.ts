@@ -224,6 +224,40 @@ describe("Claude transcript", () => {
     const r = claudeChat([f])
     const all = await r.read()
     expect(all.find((i) => i.id === "a1:1")).toMatchObject({ stopped: true })
+    // A refused call is cut short too (Claude Code's own wording), not a failure.
+    const g = tmp("refused.jsonl")
+    const use = (id: string) =>
+      line({
+        type: "assistant",
+        uuid: `a${id}`,
+        message: { content: [{ type: "tool_use", id, name: "Agent", input: { description: id } }] },
+      })
+    const res = (id: string, text: string) =>
+      line({
+        type: "user",
+        uuid: `r${id}`,
+        message: {
+          content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: text }],
+        },
+      })
+    fs.writeFileSync(
+      g,
+      use("x") +
+        res(
+          "x",
+          "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file).",
+        ) +
+        use("y") +
+        res("y", "Permission for this tool use was denied. The tool use was rejected.") +
+        use("z") +
+        res("z", "Agent crashed: out of memory"),
+    )
+    const got = await claudeChat([g]).read()
+    expect(got.map((i) => (i as { stopped?: boolean }).stopped ?? false)).toEqual([
+      true,
+      true,
+      false,
+    ])
   })
 
   it("no file yet: nothing", async () => {

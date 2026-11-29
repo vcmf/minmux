@@ -63,7 +63,8 @@ export function workingSince(
   now: number,
 ): Record<string, number> {
   const next: Record<string, number> = {}
-  for (const p of panes) if (p.working && !p.asking) next[p.id] = prev[p.id] ?? now
+  // Kept through a prompt mid-turn (asking): answering it doesn't start the timer over.
+  for (const p of panes) if (p.working) next[p.id] = prev[p.id] ?? now
   return next
 }
 

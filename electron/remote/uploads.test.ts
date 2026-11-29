@@ -54,6 +54,14 @@ describe("uploads", () => {
     expect(fs.readdirSync(dir)).toEqual([path.basename(p)]) // no parts left behind
   })
 
+  it("a body already gone when it starts (dropped during the checks) settles at once", async () => {
+    const dir = path.join(tmp(), "run")
+    const body = new Readable({ read() {} })
+    body.destroy()
+    expect(await saveUpload(body, dir, "image/png", 1000)).toEqual({ ok: false, reason: "error" })
+    expect(fs.existsSync(dir) ? fs.readdirSync(dir) : []).toEqual([]) // no part file
+  })
+
   it("a body cut off without an error (only 'close') settles and leaves no part file", async () => {
     const dir = path.join(tmp(), "run")
     const body = new Readable({ read() {} })

@@ -76,16 +76,29 @@ export function remoteSubAgents(
   const all = subAgents(graph, lead)
   // Every one, before the cap: one left off the list keeps its first-seen time.
   const since = new Map(all.map(({ node }) => [node.id, seen?.get(node.id)]))
-  const running = all.filter(({ node }) => node.status !== "done" && node.status !== "idle")
-  const done = all.filter(({ node }) => node.status === "done" || node.status === "idle")
-  return [...running, ...done].slice(0, SUB_AGENTS_MAX).map(({ node: n, depth }) => {
+  // Whole subtrees (a top-level one with what it started), running ones first: a subtree runs
+  // while any of it does.
+  const trees: (typeof all)[] = []
+  for (const x of all)
+    if (x.depth === 1 || !trees.length) trees.push([x])
+    else trees[trees.length - 1]!.push(x)
+  const live = (n: AgentNode) => n.status !== "done" && n.status !== "idle"
+  const listed = [
+    ...trees.filter((t) => t.some((x) => live(x.node))),
+    ...trees.filter((t) => !t.some((x) => live(x.node))),
+  ]
+    .flat()
+    .slice(0, SUB_AGENTS_MAX)
+  const shown = new Set(listed.map((x) => x.node.id))
+  return listed.map(({ node: n, depth }) => {
     const a: RemoteSubAgent = {
       id: n.id,
       // A call that names no type runs as its agent's default (as the chat labels it).
       type: n.agentType === "agent" ? (AGENT_KINDS[n.agent].subagentType ?? "agent") : n.agentType,
       status: n.status === "done" || n.status === "idle" ? "done" : n.status,
     }
-    if (depth > 1) a.depth = depth
+    // Nested under its parent, when that's listed too.
+    if (depth > 1 && n.parentId && shown.has(n.parentId)) a.depth = depth
     if (n.currentTool && a.status !== "done") a.tool = n.currentTool
     if (n.tokens?.output) a.tokens = n.tokens.output
     const t = since.get(n.id)

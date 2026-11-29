@@ -266,9 +266,15 @@ export function createHostServer(d: HostServerDeps) {
   const uploading = new Set<string>() // devices with an upload in flight
   const routeTimers = new WeakMap<http.IncomingMessage, ReturnType<typeof setTimeout>>()
   /** An approved upload may take longer than a route, as long as bytes keep coming. */
-  const allowUpload = (req: http.IncomingMessage) => {
+  const allowUpload = (req: http.IncomingMessage): (() => void) => {
     clearTimeout(routeTimers.get(req))
-    req.socket.setTimeout(UPLOAD_IDLE_MS, () => req.destroy(new Error("idle")))
+    const idle = () => req.destroy(new Error("idle"))
+    req.socket.setTimeout(UPLOAD_IDLE_MS)
+    req.socket.on("timeout", idle)
+    return () => {
+      req.socket.setTimeout(0) // the socket may carry other requests next
+      req.socket.off("timeout", idle)
+    }
   }
   // Week-old uploads go: now (a new config) and hourly while it runs (async, a few stats).
   const sweep = () => {
@@ -387,7 +393,18 @@ export function createHostServer(d: HostServerDeps) {
       // One at a time per device: a phone attaches one picture at a time.
       if (uploading.has(a.device.id)) return json(res, 429, { error: "busy" })
       uploading.add(a.device.id)
-      allowUpload(req)
+      const disallow = allowUpload(req)
+      // The device is free (and the socket back to normal) once the request has fully ended:
+      // a body past the cap is still draining when the answer goes.
+      let freed = false
+      const free = () => {
+        if (freed) return
+        freed = true
+        uploading.delete(a.device.id)
+        disallow()
+      }
+      req.once("end", free)
+      req.once("close", free)
       try {
         const r = await saveUpload(req, dir, type, UPLOAD_MAX)
         if (!r.ok)
@@ -397,8 +414,7 @@ export function createHostServer(d: HostServerDeps) {
         post({ t: "touch", deviceId: a.device.id })
         return json(res, 200, { path: r.path })
       } finally {
-        uploading.delete(a.device.id)
-        req.socket.setTimeout(0) // the socket may carry other requests next
+        if (req.complete || req.destroyed) free()
       }
     }
     if (req.method === "GET" && p === "/hello")

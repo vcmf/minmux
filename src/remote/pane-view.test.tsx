@@ -165,6 +165,8 @@ describe("PaneView", () => {
       fireEvent.change(input, { target: { files: [f] } })
     })
     expect(screen.getByText("Attaching…")).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "look" } })
+    expect(screen.getByLabelText("Send")).toBeDisabled() // not before the path is in
     fireEvent.click(screen.getByLabelText("More actions"))
     expect(screen.getByText("Attach an image").closest("button")).toBeDisabled()
     await act(async () => finish(new Response(JSON.stringify({ path: "/up/a.png" }))))

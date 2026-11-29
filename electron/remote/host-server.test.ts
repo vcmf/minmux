@@ -1010,6 +1010,41 @@ describe("remote host server", () => {
     expect(ok.status).toBe(200)
   })
 
+  it("upload: past the cap mid-stream, the device stays busy until the body has drained", async () => {
+    const cookie = await approve()
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(64)])
+    const headers = {
+      Host: `mac:${port}`,
+      ...origin(),
+      Cookie: cookie,
+      "Content-Type": "image/png",
+    }
+    const r = http.request({
+      host: "127.0.0.1",
+      port,
+      path: "/api/upload",
+      method: "POST",
+      headers,
+    })
+    r.on("error", () => {})
+    const answered = new Promise<number>((resolve) =>
+      r.on("response", (res) => resolve(res.statusCode!)),
+    )
+    r.write(Buffer.concat([png, Buffer.alloc(10 * 1024 * 1024 + 1)]))
+    expect(await answered).toBe(413)
+    // Still sending the rest: another upload from the device waits.
+    r.write(Buffer.alloc(16))
+    expect(
+      (await request(port, "/api/upload", { method: "POST", headers, body: png })).status,
+    ).toBe(429)
+    r.end()
+    await until(() => r.writableFinished)
+    await new Promise((res) => setTimeout(res, 100))
+    expect(
+      (await request(port, "/api/upload", { method: "POST", headers, body: png })).status,
+    ).toBe(200)
+  })
+
   it("a stalled unlock: cut at the route's limit, and its handler finishes", async () => {
     const before = statuses.filter((m) => m.t === "rpc").length
     const cut = await new Promise<string>((resolve) => {

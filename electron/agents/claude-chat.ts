@@ -12,6 +12,9 @@ const NOT_TYPED =
   /^\s*(<(command-|local-command-|system-reminder|bash-|user-memory|task-notification)|\[Request interrupted by user)/
 // What Claude Code writes as the user's turn when someone stops it mid-turn (Esc).
 const INTERRUPTED = /^\s*\[Request interrupted by user/
+// A tool call the user refused (Claude Code 2.1's own strings): cut short, not failed.
+const REFUSED =
+  /^\s*(The user doesn't want to (proceed with this tool use|take this action)|Permission for this tool use was denied)/
 
 /** One line describing a tool call (the command, the file, the pattern…). */
 export function toolSummary(name: string, input: unknown): string {
@@ -84,7 +87,9 @@ export function claudeLine(o: Record<string, unknown>, log: ChatLog, lineNo: num
             ...item,
             result: clip(text, RESULT_MAX),
             error: b.is_error === true,
-            ...(b.is_error === true && INTERRUPTED.test(text) ? { stopped: true } : {}),
+            ...(b.is_error === true && (INTERRUPTED.test(text) || REFUSED.test(text))
+              ? { stopped: true }
+              : {}),
             ...(at ? { done: at } : {}),
           })
         else if (item?.kind === "question") log.upsert({ ...item, answer: clip(text, RESULT_MAX) })

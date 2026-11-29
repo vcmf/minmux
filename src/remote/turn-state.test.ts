@@ -102,7 +102,9 @@ describe("turn state", () => {
     since = workingSince(since, [p("a", { working: true }), p("b", { working: true })], 200)
     expect(since).toEqual({ a: 100, b: 200 }) // kept while it works
     since = workingSince(since, [p("a"), p("b", { working: true, asking: true })], 300)
-    expect(since).toEqual({}) // a stopped; b asks (no timer then)
-    expect(workingSince(since, [p("a", { working: true })], 400)).toEqual({ a: 400 })
+    expect(since).toEqual({ b: 200 }) // a stopped; b asks mid-turn: its timer goes on
+    expect(
+      workingSince(since, [p("a", { working: true }), p("b", { working: true })], 400),
+    ).toEqual({ a: 400, b: 200 })
   })
 })

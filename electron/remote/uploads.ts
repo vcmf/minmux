@@ -43,6 +43,10 @@ export async function saveUpload(
 ): Promise<UploadResult> {
   const ext = isUploadType(type) ? UPLOAD_TYPES[type] : undefined
   if (!ext) return { ok: false, reason: "not-image" }
+  // The connection may be gone already (a drop while the route checked it): nothing will come.
+  const gone = () =>
+    body.destroyed || (!body.readable && !(body as Readable & { complete?: boolean }).complete)
+  if (gone()) return { ok: false, reason: "error" }
   const name = crypto.randomBytes(12).toString("hex") + ext
   const final = path.join(dir, name)
   const part = `${final}.part`
@@ -51,6 +55,7 @@ export async function saveUpload(
   } catch {
     return { ok: false, reason: "error" }
   }
+  if (gone()) return { ok: false, reason: "error" }
   return new Promise<UploadResult>((resolve) => {
     const out = fs.createWriteStream(part, { mode: 0o600 })
     let size = 0
