@@ -264,6 +264,12 @@ export function createHostServer(d: HostServerDeps) {
   }
 
   const uploading = new Set<string>() // devices with an upload in flight
+  const routeTimers = new WeakMap<http.IncomingMessage, ReturnType<typeof setTimeout>>()
+  /** An approved upload may take longer than a route, as long as bytes keep coming. */
+  const allowUpload = (req: http.IncomingMessage) => {
+    clearTimeout(routeTimers.get(req))
+    req.socket.setTimeout(UPLOAD_IDLE_MS, () => req.destroy(new Error("idle")))
+  }
   // Week-old uploads go: now (a new config) and hourly while it runs (async, a few stats).
   const sweep = () => {
     if (config?.uploadDir) void sweepUploads(path.dirname(config.uploadDir), config.uploadDir)
@@ -284,6 +290,7 @@ export function createHostServer(d: HostServerDeps) {
       })
       req.on("end", () => resolve(Buffer.concat(parts).toString("utf8")))
       req.on("error", () => resolve(null))
+      req.on("close", () => resolve(null)) // cut off (the route's timer): the handler finishes
     })
   }
 
@@ -380,6 +387,7 @@ export function createHostServer(d: HostServerDeps) {
       // One at a time per device: a phone attaches one picture at a time.
       if (uploading.has(a.device.id)) return json(res, 429, { error: "busy" })
       uploading.add(a.device.id)
+      allowUpload(req)
       try {
         const r = await saveUpload(req, dir, type, UPLOAD_MAX)
         if (!r.ok)
@@ -390,6 +398,7 @@ export function createHostServer(d: HostServerDeps) {
         return json(res, 200, { path: r.path })
       } finally {
         uploading.delete(a.device.id)
+        req.socket.setTimeout(0) // the socket may carry other requests next
       }
     }
     if (req.method === "GET" && p === "/hello")
@@ -1015,14 +1024,13 @@ export function createHostServer(d: HostServerDeps) {
   function listen(ip: string, port: number): Promise<http.Server> {
     return new Promise((resolve, reject) => {
       const s = http.createServer((req, res) => {
-        // Every route answers within ROUTE_MS, but an upload: a 10 MB picture over a slow uplink
-        // takes longer; it only has to keep moving (UPLOAD_IDLE_MS without a byte ends it).
-        if (req.method === "POST" && req.url?.split("?")[0] === "/api/upload")
-          req.socket.setTimeout(UPLOAD_IDLE_MS, () => req.destroy())
-        else {
-          const t = setTimeout(() => !res.writableEnded && req.destroy(), ROUTE_MS)
-          res.on("close", () => clearTimeout(t))
-        }
+        // Every request is done within ROUTE_MS (its answer sent and its body read), unless
+        // an upload that passed its checks takes the longer allowance (allowUpload).
+        const t = setTimeout(() => {
+          if (!res.writableEnded || !req.complete) req.destroy(new Error("timed out"))
+        }, ROUTE_MS)
+        routeTimers.set(req, t)
+        res.on("close", () => clearTimeout(t))
         onRequest(req, res).catch(() => {
           if (!res.headersSent) send(res, 500, "error")
           else res.end()

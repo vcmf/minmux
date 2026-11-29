@@ -26,18 +26,28 @@ export function leadTool(items: ChatItem[]): { name: string; summary: string } |
   return null
 }
 
-export type CallState = "running" | "done" | "stopped" | "background"
+export type CallState = "running" | "done" | "stopped" | "failed" | "background"
 
-/** A sub-agent call's state, from the transcript alone: running until its result. */
-export function callState(call: Tool): CallState {
+/** A sub-agent call's state from the transcript; `live`: the pane works and nothing came after. */
+export function callState(call: Tool, live: boolean): CallState {
   if (call.stopped) return "stopped"
-  if (call.result === undefined) return "running"
+  // No result, and its turn is over (or you've written since): it isn't running any more.
+  if (call.result === undefined) return live ? "running" : "stopped"
+  if (call.error) return "failed"
   return call.agent?.background ? "background" : "done"
+}
+
+/** Where the last message you sent or the last interrupt is (-1: none): calls before it ended. */
+export function lastBreak(items: ChatItem[]): number {
+  for (let i = items.length - 1; i >= 0; i--)
+    if (items[i]!.kind === "user" || items[i]!.kind === "interrupted") return i
+  return -1
 }
 
 /** How long a call ran (or has run so far); none for a background one (its result is instant). */
 export function callElapsed(call: Tool, state: CallState, now: number): number | undefined {
-  if (call.at === undefined || state === "background") return undefined
+  if (call.at === undefined || state === "background" || (state === "stopped" && !call.done))
+    return undefined
   if (state === "running") return Math.max(0, now - call.at)
   return call.done === undefined ? undefined : Math.max(0, call.done - call.at)
 }

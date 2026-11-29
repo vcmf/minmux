@@ -20,6 +20,7 @@ export interface AgentKindInfo {
   // past the usual must be in (a guess, shown as one)
   window?: { usual: number; large: number }
   modelPrefix?: string // its model ids' vendor prefix, dropped when shown short
+  subagentType?: string // the type it runs a sub-agent call as when the call names none
 }
 
 export const AGENT_KINDS: Record<AgentKind, AgentKindInfo> = {
@@ -32,6 +33,7 @@ export const AGENT_KINDS: Record<AgentKind, AgentKindInfo> = {
     worktreeMarkers: ["/.claude/worktrees/"],
     window: { usual: 200_000, large: 1_000_000 },
     modelPrefix: "claude-",
+    subagentType: "general-purpose",
     history: true,
     color: { dark: "#d97757", light: "#c15f3c" }, // terracotta
   },

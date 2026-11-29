@@ -76,6 +76,13 @@ export async function saveUpload(
       if (head.length < 16) head = Buffer.concat([head, c]).subarray(0, 16)
     })
     body.on("error", () => fail("error"))
+    // Cut off before its end (an idle timeout, the phone gone): a destroy without an error
+    // emits only these.
+    body.on("aborted", () => fail("error"))
+    body.on("close", () => {
+      if (!(body as Readable & { complete?: boolean }).complete && !body.readableEnded)
+        fail("error")
+    })
     out.on("error", () => fail("error"))
     out.on("finish", () => {
       if (settled) return

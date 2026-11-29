@@ -54,6 +54,18 @@ describe("uploads", () => {
     expect(fs.readdirSync(dir)).toEqual([path.basename(p)]) // no parts left behind
   })
 
+  it("a body cut off without an error (only 'close') settles and leaves no part file", async () => {
+    const dir = path.join(tmp(), "run")
+    const body = new Readable({ read() {} })
+    const done = saveUpload(body, dir, "image/png", 1000)
+    body.push(PNG)
+    await new Promise((r) => setTimeout(r, 20))
+    body.destroy() // no error: an idle timeout, the phone gone
+    expect(await done).toEqual({ ok: false, reason: "error" })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+
   it("sweeps week-old files from every run; an earlier run's folder goes once empty", async () => {
     const root = tmp()
     const old = (Date.now() - KEEP_RUNS_MS - 1000) / 1000

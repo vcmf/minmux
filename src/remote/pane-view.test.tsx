@@ -232,7 +232,7 @@ describe("PaneView", () => {
           name: "Agent",
           summary: "Review PR 212",
           agent: { type: "code-review", description: "Review PR 212" },
-          at: now - 65_000,
+          at: now + 5_000 - 65_000, // the computer's clock
         },
         { id: "t2", kind: "tool", name: "Bash", summary: "npm test" },
       ],
@@ -250,6 +250,60 @@ describe("PaneView", () => {
     expect(screen.getByText("done")).toBeInTheDocument() // the graph says done: no duration
     // The chat row for the finished call keeps its own times (22 s).
     expect(screen.getByText("22s")).toBeInTheDocument()
+    vi.useRealTimers()
+  })
+
+  it("a resultless call whose turn is over is stopped (no ring, no tick); a failed one says so", () => {
+    const { push, r } = setup({ pane: pane({ status: "idle" }) })
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [
+        {
+          id: "a",
+          kind: "tool",
+          name: "Agent",
+          summary: "x",
+          agent: { type: "Explore", description: "Look" },
+          at: Date.now() - 60_000,
+        },
+        {
+          id: "b",
+          kind: "tool",
+          name: "Agent",
+          summary: "y",
+          agent: { type: "plan", description: "Plan" },
+          result: "boom",
+          error: true,
+        },
+      ],
+    })
+    const [a, b] = [...r.container.querySelectorAll(".agent-call")]
+    expect(a!.className).toContain("stopped")
+    expect(a!.querySelector(".ring")).toBeNull()
+    expect(a).not.toHaveTextContent(/\ds/)
+    expect(b!.className).toContain("failed")
+    expect(within(b as HTMLElement).getByRole("img", { name: "failed" })).toBeInTheDocument()
+  })
+
+  it("an attach error goes after a while", async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 500 })),
+    )
+    const { r } = setup()
+    const input = r.container.querySelector("input[type=file]") as HTMLInputElement
+    await act(async () => {
+      fireEvent.change(input, {
+        target: { files: [new File([new Uint8Array([1])], "a.png", { type: "image/png" })] },
+      })
+    })
+    expect(screen.getByText("Couldn't attach that image.")).toBeInTheDocument()
+    act(() => void vi.advanceTimersByTime(6000))
+    expect(screen.queryByText("Couldn't attach that image.")).toBeNull()
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 

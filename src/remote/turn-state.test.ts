@@ -6,6 +6,7 @@ import {
   callElapsed,
   callState,
   formatElapsed,
+  lastBreak,
   leadTool,
   liveAgents,
   workingSince,
@@ -45,13 +46,20 @@ describe("turn state", () => {
     expect(leadTool(items.slice(0, 2))).toBeNull()
   })
 
-  it("a call (transcript only): running until its result; background; stopped by its flag", () => {
-    expect(callState(call())).toBe("running")
-    expect(callState(call({ result: "ok" }))).toBe("done")
-    expect(callState(call({ result: "x", error: true, stopped: true }))).toBe("stopped")
+  it("a call (transcript only): running while live and resultless; failed; background", () => {
+    expect(callState(call(), true)).toBe("running")
+    expect(callState(call(), false)).toBe("stopped") // its turn is over, no result
+    expect(callState(call({ result: "ok" }), true)).toBe("done")
+    expect(callState(call({ result: "x", error: true, stopped: true }), true)).toBe("stopped")
+    expect(callState(call({ result: "boom", error: true }), true)).toBe("failed")
     const bg = call({ result: "launched", agent: { type: "a", description: "", background: true } })
-    expect(callState(bg)).toBe("background")
-    expect(callState({ ...bg, result: undefined })).toBe("running") // until it's launched
+    expect(callState(bg, true)).toBe("background")
+    expect(callState({ ...bg, result: undefined }, true)).toBe("running") // until it's launched
+    expect(callElapsed(call(), "stopped", 9000)).toBeUndefined() // no end: no duration
+    const items: ChatItem[] = [call(), { id: "u", kind: "user", text: "x" }, call({ id: "c2" })]
+    expect(lastBreak(items)).toBe(1)
+    expect(lastBreak([call()])).toBe(-1)
+    expect(lastBreak([{ id: "i", kind: "interrupted" }, call()])).toBe(0)
   })
 
   it("a call's duration: its own times; none for a background one or without an end", () => {

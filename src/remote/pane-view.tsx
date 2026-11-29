@@ -8,6 +8,7 @@ import type { Outbox } from "./outbox"
 import {
   callElapsed,
   callState,
+  lastBreak,
   agentsLabel,
   formatElapsed,
   leadTool,
@@ -34,6 +35,8 @@ export interface PaneViewProps {
 }
 
 const AGENT: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" }
+
+const ATTACH_NOTE_MS = 6000 // how long an attach error stays
 
 /** The time now, ticking each second while `on` (elapsed times on screen). */
 function useNow(on: boolean): number {
@@ -67,6 +70,12 @@ export function PaneView({
   const [images, setImages] = useState<{ path: string; name: string }[]>([])
   const [attachNote, setAttachNote] = useState("")
   const attaching = attachNote === "Attaching…"
+  // An attach error says its piece for a while, then goes (or with the next send).
+  useEffect(() => {
+    if (!attachNote || attaching) return
+    const t = setTimeout(() => setAttachNote(""), ATTACH_NOTE_MS)
+    return () => clearTimeout(t)
+  }, [attachNote, attaching])
   const [agentsOpen, setAgentsOpen] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -103,22 +112,27 @@ export function PaneView({
   const paneWorking = !!pane.working
   // The conversation's rows, built again only when it or what they show changes (not per tick:
   // the clocks live in the rows that show time).
-  const itemViews = useMemo(
-    () =>
-      items.map((it, i) =>
-        it.kind === "tool" && it.agent ? (
-          <AgentCall key={it.id} item={it} state={callState(it)} color={pane.color} />
-        ) : it.kind === "interrupted" ? (
-          <Interrupted
-            key={it.id}
-            ask={i === items.length - 1 && !paneWorking ? agentName : undefined}
-          />
-        ) : (
-          <Item key={it.id} item={it} />
-        ),
+  const itemViews = useMemo(() => {
+    const brk = lastBreak(items)
+    return items.map((it, i) =>
+      it.kind === "tool" && it.agent ? (
+        <AgentCall
+          key={it.id}
+          item={it}
+          state={callState(it, paneWorking && i > brk)}
+          color={pane.color}
+          clockOffset={clockOffset}
+        />
+      ) : it.kind === "interrupted" ? (
+        <Interrupted
+          key={it.id}
+          ask={i === items.length - 1 && !paneWorking ? agentName : undefined}
+        />
+      ) : (
+        <Item key={it.id} item={it} />
       ),
-    [items, paneWorking, pane.color, agentName],
-  )
+    )
+  }, [items, paneWorking, pane.color, agentName, clockOffset])
   const canAttach = permission !== "view" && pane.started && pane.kind !== "ssh"
 
   useLayoutEffect(() => {
@@ -132,6 +146,7 @@ export function PaneView({
     const text = [body, ...images.map((i) => quotePath(i.path))].filter(Boolean).join(" ")
     if (!text || !canSend) return
     outbox.enqueue(pane.id, text)
+    if (!attaching) setAttachNote("")
     setDraft("")
     setImages([])
     stick.current = true
@@ -563,18 +578,20 @@ function AgentCall({
   item,
   state,
   color,
+  clockOffset,
 }: {
   item: Extract<ChatItem, { kind: "tool" }>
   state: CallState
   color?: string
+  clockOffset: number // the computer's clock minus this one's (the call's times are its)
 }) {
   const [open, setOpen] = useState(false)
   const now = useNow(state === "running")
-  const ran = callElapsed(item, state, now)
+  const ran = callElapsed(item, state, now + clockOffset)
   const time = ran === undefined ? "" : formatElapsed(ran)
   const label =
-    state === "stopped"
-      ? `stopped${time ? ` · ${time}` : ""}`
+    state === "stopped" || state === "failed"
+      ? `${state}${time ? ` · ${time}` : ""}`
       : state === "background"
         ? "in background"
         : time
@@ -585,6 +602,8 @@ function AgentCall({
           <Ring color={color ?? "var(--accent)"} label="running" />
         ) : state === "stopped" ? (
           <StopIcon />
+        ) : state === "failed" ? (
+          <FailedIcon />
         ) : state === "background" ? (
           <BackgroundIcon />
         ) : (
@@ -655,6 +674,24 @@ function CheckIcon({ label }: { label?: string }) {
       aria-hidden={label ? undefined : true}
     >
       <path d="M5 12l5 5 9-10" />
+    </svg>
+  )
+}
+
+function FailedIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="var(--red)"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      role="img"
+      aria-label="failed"
+    >
+      <path d="M6 6l12 12M18 6L6 18" />
     </svg>
   )
 }

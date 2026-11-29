@@ -979,6 +979,57 @@ describe("remote host server", () => {
     expect(Date.now() - t0).toBeLessThan(3000)
   })
 
+  it("upload: one that stalls is ended, frees the device and leaves no part file", async () => {
+    const cookie = await approve()
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(64)])
+    const headers = {
+      Host: `mac:${port}`,
+      ...origin(),
+      Cookie: cookie,
+      "Content-Type": "image/png",
+    }
+    const stalled = await new Promise<string>((resolve) => {
+      const r = http.request({
+        host: "127.0.0.1",
+        port,
+        path: "/api/upload",
+        method: "POST",
+        headers,
+      })
+      r.on("response", () => resolve("answered"))
+      r.on("error", () => resolve("cut"))
+      r.write(png) // then nothing: past the idle allowance
+    })
+    expect(stalled).toBe("cut")
+    const runDir = path.join(dir, "uploads", "run")
+    await until(
+      () => !fs.existsSync(runDir) || fs.readdirSync(runDir).every((f) => !f.endsWith(".part")),
+    )
+    // The device may upload again (not "busy").
+    const ok = await request(port, "/api/upload", { method: "POST", headers, body: png })
+    expect(ok.status).toBe(200)
+  })
+
+  it("a stalled unlock: cut at the route's limit, and its handler finishes", async () => {
+    const before = statuses.filter((m) => m.t === "rpc").length
+    const cut = await new Promise<string>((resolve) => {
+      const r = http.request({
+        host: "127.0.0.1",
+        port,
+        path: "/api/unlock",
+        method: "POST",
+        headers: { Host: `mac:${port}`, ...origin(), "Content-Length": "100" },
+      })
+      r.on("response", () => resolve("answered"))
+      r.on("error", () => resolve("cut"))
+      r.write('{"pin":"1')
+    })
+    expect(cut).toBe("cut")
+    await new Promise((r) => setTimeout(r, 100))
+    // Its body came back empty: it asked main nothing (the handler ran to its end, no hang).
+    expect(statuses.filter((m) => m.t === "rpc").length).toBe(before)
+  })
+
   it("reports a missing CLI", async () => {
     host.dispose()
     stops.forEach((s) => s())

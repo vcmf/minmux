@@ -10,6 +10,7 @@ import {
   type AgentStatus,
 } from "./agent-graph"
 import { allSessionIds } from "./pane-tree"
+import { AGENT_KINDS } from "./agent-kinds"
 import type {
   RemotePane,
   RemotePanes,
@@ -80,8 +81,8 @@ export function remoteSubAgents(
   return [...running, ...done].slice(0, SUB_AGENTS_MAX).map(({ node: n, depth }) => {
     const a: RemoteSubAgent = {
       id: n.id,
-      // Claude runs a call that names no type as general-purpose (as the chat labels it).
-      type: n.agentType === "agent" && n.agent === "claude" ? "general-purpose" : n.agentType,
+      // A call that names no type runs as its agent's default (as the chat labels it).
+      type: n.agentType === "agent" ? (AGENT_KINDS[n.agent].subagentType ?? "agent") : n.agentType,
       status: n.status === "done" || n.status === "idle" ? "done" : n.status,
     }
     if (depth > 1) a.depth = depth
