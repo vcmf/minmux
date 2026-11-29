@@ -1,8 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { Browser, Lightning } from "@phosphor-icons/react"
 import type { ChatItem, ChatQuestion } from "../lib/remote-chat"
-import type { HostMessage, Permission, RemotePane } from "../lib/remote-protocol"
+import type { HostMessage, Permission, RemotePane, RemoteSubAgent } from "../lib/remote-protocol"
+import { formatTokens } from "../lib/tokens"
 import { applyChat, emptyChat, refusalText, type ChatState } from "./chat-state"
 import type { Outbox } from "./outbox"
+import {
+  callElapsed,
+  callState,
+  lastBreak,
+  agentsLabel,
+  formatElapsed,
+  leadTool,
+  liveAgents,
+  type CallState,
+} from "./turn-state"
+import { quotePath, uploadImage } from "./upload"
 import { TerminalView } from "./terminal-view"
 import { AnswerCard } from "./answer-card"
 import { PaneIcon } from "./pane-icon"
@@ -17,9 +30,25 @@ export interface PaneViewProps {
   subscribe: (fn: (m: HostMessage) => void) => () => void
   outbox: Outbox
   onBack: () => void
+  workingSince?: number // when this phone first saw the pane working (its own clock)
+  clockOffset?: number // the computer's clock minus this phone's (from the welcome)
 }
 
 const AGENT: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" }
+
+const ATTACH_NOTE_MS = 6000 // how long an attach error stays
+
+/** The time now, ticking each second while `on` (elapsed times on screen). */
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!on) return
+    setNow(Date.now())
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [on])
+  return now
+}
 
 /** One pane on the phone: its agent conversation (chat view) and a message box. */
 export function PaneView({
@@ -31,10 +60,24 @@ export function PaneView({
   subscribe,
   outbox,
   onBack,
+  workingSince,
+  clockOffset = 0,
 }: PaneViewProps) {
   const [chat, setChat] = useState<ChatState>(emptyChat)
   const out = outbox.out
   const [draft, setDraft] = useState("")
+  const [sheet, setSheet] = useState(false) // the "+" sheet
+  const [images, setImages] = useState<{ path: string; name: string }[]>([])
+  const [attachNote, setAttachNote] = useState("")
+  const attaching = attachNote === "Attaching…"
+  // An attach error says its piece for a while, then goes (or with the next send).
+  useEffect(() => {
+    if (!attachNote || attaching) return
+    const t = setTimeout(() => setAttachNote(""), ATTACH_NOTE_MS)
+    return () => clearTimeout(t)
+  }, [attachNote, attaching])
+  const [agentsOpen, setAgentsOpen] = useState(false)
+  const file = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
@@ -60,23 +103,65 @@ export function PaneView({
     return () => void send({ t: "unwatch", pane: pane.id })
   }, [online, epoch, pane.id, send, view])
 
+  const agentName = AGENT[pane.agent ?? ""] ?? "The agent"
+  const asking = !!pane.asking
+  const working = !!pane.working && !asking // main sets it for agent panes only
+  const canSend = permission !== "view" && online && pane.started && !asking && !working
+  const items = chat.items
+  const running = liveAgents(pane)
+  const paneWorking = !!pane.working
+  // The conversation's rows, built again only when it or what they show changes (not per tick:
+  // the clocks live in the rows that show time).
+  const itemViews = useMemo(() => {
+    const brk = lastBreak(items)
+    return items.map((it, i) =>
+      it.kind === "tool" && it.agent ? (
+        <AgentCall
+          key={it.id}
+          item={it}
+          state={callState(it, paneWorking && i > brk)}
+          color={pane.color}
+          clockOffset={clockOffset}
+        />
+      ) : it.kind === "interrupted" ? (
+        <Interrupted
+          key={it.id}
+          ask={i === items.length - 1 && !paneWorking ? agentName : undefined}
+        />
+      ) : (
+        <Item key={it.id} item={it} />
+      ),
+    )
+  }, [items, paneWorking, pane.color, agentName, clockOffset])
+  const canAttach = permission !== "view" && pane.started && pane.kind !== "ssh"
+
   useLayoutEffect(() => {
     const el = list.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
   }, [chat.items, out])
 
-  const agentName = AGENT[pane.agent ?? ""] ?? "The agent"
-  const asking = !!pane.asking
-  const working = !!pane.working && !asking // main sets it for agent panes only
-  const canSend = permission !== "view" && online && pane.started && !asking && !working
-
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    const text = draft.trim()
-    if (!text || !canSend) return
+    const body = draft.trim()
+    const text = [body, ...images.map((i) => quotePath(i.path))].filter(Boolean).join(" ")
+    if (!text || !canSend || attaching) return
     outbox.enqueue(pane.id, text)
+    if (!attaching) setAttachNote("")
     setDraft("")
+    setImages([])
     stick.current = true
+  }
+
+  const attach = async (f: File | undefined) => {
+    if (!f || attaching) return
+    setAttachNote("Attaching…")
+    try {
+      const path = await uploadImage(f)
+      setImages((x) => [...x, { path, name: f.name || "image" }])
+      setAttachNote("")
+    } catch (e) {
+      setAttachNote((e as Error).message)
+    }
   }
 
   const older = () => {
@@ -108,9 +193,18 @@ export function PaneView({
           <span className="pane-status">
             <span
               className={`dot ${pane.status === "working" ? "run" : pane.status === "waiting" ? "wait" : "idle"}`}
+              style={
+                pane.status === "working" && pane.color ? { background: pane.color } : undefined
+              }
             />
-            {pane.agent ? `${agentName} · ` : ""}
-            {pane.status === "waiting" ? "needs you" : pane.status}
+            <span className="pane-status-text">
+              {pane.agent ? `${agentName} · ` : ""}
+              {pane.status === "waiting"
+                ? "needs you"
+                : pane.status === "working" && running.length
+                  ? `working · ${agentsLabel(running.length)}`
+                  : pane.status}
+            </span>
           </span>
         </span>
         <div className="view-toggle" role="tablist" aria-label="View">
@@ -169,9 +263,7 @@ export function PaneView({
               This agent's conversation couldn't be read. Its Terminal view still works.
             </p>
           )}
-          {chat.items.map((it) => (
-            <Item key={it.id} item={it} />
-          ))}
+          {itemViews}
           {out
             .filter((o) => o.pane === pane.id && o.state !== "sent")
             .map((o) => (
@@ -211,50 +303,460 @@ export function PaneView({
         />
       )}
       {working && (
-        <div className="working-note">
-          <span className="dots" aria-hidden>
-            <span />
-            <span />
-            <span />
-          </span>
-          {agentName} is working. Write now, send once it finishes.
+        <AgentsBar
+          pane={pane}
+          items={items}
+          since={workingSince}
+          clockOffset={clockOffset}
+          open={agentsOpen}
+          toggle={() => setAgentsOpen((v) => !v)}
+          agentName={agentName}
+        />
+      )}
+      {(working || attachNote) && (
+        <div className="compose-notes" role="status">
+          {working && <span>{agentName} is working. Write now, send once it finishes.</span>}
+          {attachNote && (
+            <span className={attachNote.endsWith("…") ? "" : "warn"}>{attachNote}</span>
+          )}
         </div>
       )}
-      <form className="composer" onSubmit={submit}>
-        <textarea
-          value={draft}
-          ref={box}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={
-            permission === "view"
-              ? "View only"
-              : !pane.started
-                ? "Not started on the computer"
-                : pane.kind === "agent"
-                  ? `Message ${agentName}…`
-                  : "A line for this shell…"
-          }
-          rows={1}
-          disabled={permission === "view" || !pane.started}
-          aria-label="Message"
-        />
-        <button className="send" aria-label="Send" disabled={!canSend || !draft.trim()}>
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden
+      {images.length > 0 && (
+        <div className="attached" aria-label="Attached images">
+          {images.map((im) => (
+            <span key={im.path} className="attached-chip">
+              <ImageIcon size={14} />
+              <span className="attached-name">{im.name}</span>
+              <button
+                aria-label={`Remove ${im.name}`}
+                onClick={() => setImages((x) => x.filter((y) => y.path !== im.path))}
+              >
+                <XIcon />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="compose-row">
+        {canAttach && (
+          <button
+            className="more"
+            aria-label="More actions"
+            aria-haspopup="dialog"
+            onClick={() => setSheet(true)}
           >
-            <path d="M12 19V5M6 11l6-6 6 6" />
-          </svg>
-        </button>
-      </form>
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              aria-hidden
+            >
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+        )}
+        <form className="composer" onSubmit={submit}>
+          <textarea
+            value={draft}
+            ref={box}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={
+              permission === "view"
+                ? "View only"
+                : !pane.started
+                  ? "Not started on the computer"
+                  : pane.kind === "agent"
+                    ? `Message ${agentName}…`
+                    : "A line for this shell…"
+            }
+            rows={1}
+            disabled={permission === "view" || !pane.started}
+            aria-label="Message"
+          />
+          <button
+            className="send"
+            aria-label="Send"
+            disabled={!canSend || attaching || (!draft.trim() && !images.length)}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M12 19V5M6 11l6-6 6 6" />
+            </svg>
+          </button>
+        </form>
+      </div>
+      <input
+        ref={file}
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        hidden
+        onChange={(e) => {
+          void attach(e.target.files?.[0])
+          e.target.value = ""
+        }}
+      />
+
+      {sheet && (
+        <Sheet label="More actions" close={() => setSheet(false)}>
+          <div className="sheet-group">
+            {canAttach && (
+              <button
+                className="sheet-item"
+                disabled={attaching}
+                onClick={() => {
+                  setSheet(false)
+                  file.current?.click()
+                }}
+              >
+                <span className="sheet-icon">
+                  <ImageIcon size={18} />
+                </span>
+                <span className="sheet-text">
+                  <span className="sheet-title">Attach an image</span>
+                  <span className="sheet-sub">
+                    {attaching
+                      ? "One is being attached now"
+                      : "From your photos or the camera, added to your message"}
+                  </span>
+                </span>
+              </button>
+            )}
+          </div>
+          <button className="sheet-cancel" onClick={() => setSheet(false)}>
+            Cancel
+          </button>
+        </Sheet>
+      )}
     </div>
+  )
+}
+
+/** A bottom sheet over the page; a tap outside or Escape closes it. */
+function Sheet({
+  label,
+  close,
+  children,
+}: {
+  label: string
+  close: () => void
+  children: React.ReactNode
+}) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && close()
+    window.addEventListener("keydown", k)
+    return () => window.removeEventListener("keydown", k)
+  }, [close])
+  return (
+    <div className="sheet-backdrop" onClick={close}>
+      <section
+        className="sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <span className="sheet-grip" aria-hidden />
+        {children}
+      </section>
+    </div>
+  )
+}
+
+/** Above the message box while the agent works: its sub-agents, collapsed to one line. */
+function AgentsBar({
+  pane,
+  items,
+  since,
+  clockOffset,
+  open,
+  toggle,
+  agentName,
+}: {
+  pane: RemotePane
+  items: ChatItem[]
+  since?: number // when this phone first saw the pane working (its own clock)
+  clockOffset: number // the computer's clock minus this one's (its sub-agents' times)
+  open: boolean
+  toggle: () => void
+  agentName: string
+}) {
+  const now = useNow(true) // shown only while something runs: its times tick, not the page's
+  const running = liveAgents(pane)
+  const tool = leadTool(items)
+  const color = pane.color ?? "var(--accent)"
+  return (
+    <section className={`agents-bar${open ? " open" : ""}`} aria-label={`${agentName} is working`}>
+      <button className="agents-head" aria-expanded={open} onClick={toggle}>
+        <span className="dots" aria-hidden style={{ ["--dot" as string]: color }}>
+          <span />
+          <span />
+          <span />
+        </span>
+        <span className="agents-title">
+          Working{running.length ? ` · ${agentsLabel(running.length, "background agent")}` : ""}
+        </span>
+        {since !== undefined && <span className="agents-time">{formatElapsed(now - since)}</span>}
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="var(--dim)"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden
+        >
+          <path d={open ? "M6 9l6 6 6-6" : "M6 15l6-6 6 6"} />
+        </svg>
+      </button>
+      {open && (
+        <ul className="agents-list">
+          <li className="agent-row main">
+            <PaneIcon pane={pane} size={16} />
+            <div className="agent-lines">
+              <span className="agent-top">
+                main
+                <span className="agent-meta">
+                  {running.length ? `waiting on ${running.length}` : "working"}
+                </span>
+              </span>
+              {(tool || pane.tool) && (
+                <span className="agent-sub">
+                  {tool ? `${tool.name} · ${tool.summary}` : pane.tool}
+                </span>
+              )}
+            </div>
+          </li>
+          {(pane.agents ?? []).map((a) => (
+            <SubAgentRow key={a.id} a={a} now={now + clockOffset} color={color} />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/** One sub-agent in the list, as the desktop's agent graph has it. */
+function SubAgentRow({ a, now, color }: { a: RemoteSubAgent; now: number; color: string }) {
+  const live = a.status !== "done"
+  const time = live && a.since !== undefined ? formatElapsed(now - a.since) : ""
+  const meta = live
+    ? [a.status === "waiting" ? "needs you" : time, a.tokens ? `↓ ${formatTokens(a.tokens)}` : ""]
+        .filter(Boolean)
+        .join(" · ")
+    : "done"
+  return (
+    <li className={`agent-row${live ? "" : " done"}`}>
+      {live ? <Ring color={color} /> : <CheckIcon />}
+      <div className="agent-lines">
+        <span className="agent-top">
+          {a.type}
+          <span className="agent-meta">{meta}</span>
+        </span>
+        {live && a.tool && <span className="agent-sub">{a.tool}</span>}
+      </div>
+    </li>
+  )
+}
+
+/** A sub-agent call in the conversation: its type and task, running or how it ended. */
+function AgentCall({
+  item,
+  state,
+  color,
+  clockOffset,
+}: {
+  item: Extract<ChatItem, { kind: "tool" }>
+  state: CallState
+  color?: string
+  clockOffset: number // the computer's clock minus this one's (the call's times are its)
+}) {
+  const [open, setOpen] = useState(false)
+  const now = useNow(state === "running")
+  const ran = callElapsed(item, state, now + clockOffset)
+  const time = ran === undefined ? "" : formatElapsed(ran)
+  const label =
+    state === "stopped" || state === "failed"
+      ? `${state}${time ? ` · ${time}` : ""}`
+      : state === "background"
+        ? "in background"
+        : time
+  return (
+    <div className={`agent-call ${state}`}>
+      <button className="agent-call-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {state === "running" ? (
+          <Ring color={color ?? "var(--accent)"} label="running" />
+        ) : state === "stopped" ? (
+          <StopIcon />
+        ) : state === "failed" ? (
+          <FailedIcon />
+        ) : state === "background" ? (
+          <BackgroundIcon />
+        ) : (
+          <CheckIcon label="done" />
+        )}
+        <span className="tool-name">Agent</span>
+        <span className="tool-summary">
+          {item.agent!.type}
+          {item.agent!.description ? ` · ${item.agent!.description}` : ""}
+        </span>
+        {label && <span className="agent-call-time">{label}</span>}
+      </button>
+      {open && item.result !== undefined && (
+        <pre className="tool-result">{item.result || "(no output)"}</pre>
+      )}
+    </div>
+  )
+}
+
+/** Where the agent was stopped mid-turn (Esc), and, last, what it asks of you now. */
+function Interrupted({ ask }: { ask?: string }) {
+  return (
+    <div className="interrupted" role="status">
+      <span className="interrupted-line">
+        <span className="rule" />
+        <span className="interrupted-label">
+          <span className="stop-square tiny" />
+          Interrupted
+        </span>
+        <span className="rule" />
+      </span>
+      {ask && <span className="interrupted-ask">What should {ask} do instead?</span>}
+    </div>
+  )
+}
+
+function Ring({ color, label }: { color: string; label?: string }) {
+  return (
+    <svg
+      className="ring"
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+    >
+      <circle cx="12" cy="12" r="9" stroke="#2a2a2f" strokeWidth="3" />
+      <path d="M12 3a9 9 0 0 1 9 9" stroke={color} strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function CheckIcon({ label }: { label?: string }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="var(--dim)"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+    >
+      <path d="M5 12l5 5 9-10" />
+    </svg>
+  )
+}
+
+function FailedIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="var(--red)"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      role="img"
+      aria-label="failed"
+    >
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  )
+}
+
+function BackgroundIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="var(--dim)"
+      strokeWidth="2"
+      strokeLinecap="round"
+      role="img"
+      aria-label="in background"
+    >
+      <circle cx="12" cy="12" r="9" strokeDasharray="3 3" />
+    </svg>
+  )
+}
+
+function StopIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" role="img" aria-label="stopped">
+      <circle cx="12" cy="12" r="9" stroke="var(--dim)" strokeWidth="2" />
+      <path d="M9 9h6v6H9z" fill="var(--dim)" />
+    </svg>
+  )
+}
+
+function ImageIcon({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <circle cx="9" cy="10" r="1.6" />
+      <path d="M21 16l-5-5-9 9" />
+    </svg>
+  )
+}
+
+function XIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      aria-hidden
+    >
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
   )
 }
 
@@ -353,8 +855,10 @@ const TOOL_PATHS: [RegExp, string][] = [
   ],
 ]
 
-/** A small line icon per kind of tool (files read, edits, commands, searches, the web). */
+/** A small icon per kind of tool: files, edits, commands, searches, the web, skills, artifacts. */
 function ToolIcon({ name }: { name: string }) {
+  if (/^(Skill|skill)$/.test(name)) return <Lightning className="tool-icon" size={14} aria-hidden />
+  if (/(^|__)Artifact$/.test(name)) return <Browser className="tool-icon" size={14} aria-hidden />
   const d = TOOL_PATHS.find(([re]) => re.test(name))?.[1] ?? "M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"
   return (
     <svg

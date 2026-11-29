@@ -48,7 +48,12 @@ interface Reply {
 function request(
   port: number,
   p: string,
-  o: { method?: string; headers?: Record<string, string>; body?: string; raw?: boolean } = {},
+  o: {
+    method?: string
+    headers?: Record<string, string>
+    body?: string | Buffer
+    raw?: boolean
+  } = {},
 ): Promise<Reply & { buf: Buffer }> {
   return new Promise((resolve, reject) => {
     const r = http.request(
@@ -133,6 +138,8 @@ describe("remote host server", () => {
             chatPoll: 50,
             feedIdle: 50,
             termBehind: 64_000,
+            route: 600,
+            uploadIdle: 1500,
           },
         })
         stops.push(server.stop)
@@ -176,7 +183,7 @@ describe("remote host server", () => {
         return { ok: true }
       },
     })
-    host.apply({ port, staticDir: dir })
+    host.apply({ port, staticDir: dir, uploadDir: path.join(dir, "uploads", "run") })
     await until(() => host.state.status.state === "listening")
   })
 
@@ -893,6 +900,169 @@ describe("remote host server", () => {
     await until(() => v.got.some((m) => m.t === "ack"))
     expect(v.got.find((m) => m.t === "ack")).toMatchObject({ ok: false, reason: "not-allowed" })
     expect(sent).toHaveLength(1)
+  })
+
+  it("upload: an image from our page and a device that may send, saved with a random name", async () => {
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(64, 1)])
+    const up = (headers: Record<string, string>, body: Buffer = png) =>
+      request(port, "/api/upload", { method: "POST", headers, body })
+    const cookie = await approve()
+    const img = { ...origin(), Cookie: cookie, "Content-Type": "image/png" }
+    expect((await up({ ...img, Origin: "http://evil" })).status).toBe(403)
+    expect((await up({ ...origin(), "Content-Type": "image/png" })).status).toBe(401)
+    expect((await up({ ...img, "Content-Type": "image/svg+xml" })).status).toBe(415)
+    expect((await up(img, Buffer.from("<svg/>"))).status).toBe(415) // says png, isn't
+    const ok = await up(img)
+    expect(ok.status).toBe(200)
+    const saved = (JSON.parse(ok.body) as { path: string }).path
+    expect(path.dirname(saved)).toBe(path.join(dir, "uploads", "run"))
+    expect(fs.readFileSync(saved).equals(png)).toBe(true)
+    // Past the cap mid-stream (no length said): cut off, and the server goes on.
+    const big = Buffer.concat([png, Buffer.alloc(10 * 1024 * 1024 + 1)])
+    const cut = await up(img, big)
+    expect(cut.status).toBe(413) // drained: the page hears "too big", not a dropped connection
+    expect(JSON.parse(cut.body)).toEqual({ error: "too-big" })
+    expect((await up(img)).status).toBe(200)
+    table.setPermission(table.list()[0]!.id, "view")
+    expect((await up(img)).status).toBe(403)
+  })
+
+  it("upload: a slow one isn't cut off at the routes' limit; a stalled route is", async () => {
+    const cookie = await approve()
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(64)])
+    const slow = await new Promise<number>((resolve, reject) => {
+      const r = http.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path: "/api/upload",
+          method: "POST",
+          headers: {
+            Host: `mac:${port}`,
+            ...origin(),
+            Cookie: cookie,
+            "Content-Type": "image/png",
+          },
+        },
+        (res) => {
+          res.resume()
+          resolve(res.statusCode!)
+        },
+      )
+      r.on("error", reject)
+      r.write(png)
+      let n = 0
+      const tick = setInterval(() => {
+        r.write(Buffer.alloc(16)) // a byte now and then, for twice the routes' limit
+        if (++n === 12) {
+          clearInterval(tick)
+          r.end()
+        }
+      }, 100)
+    })
+    expect(slow).toBe(200)
+    // A route whose body never comes ends at its limit.
+    const t0 = Date.now()
+    const stalled = await new Promise<string>((resolve) => {
+      const r = http.request({
+        host: "127.0.0.1",
+        port,
+        path: "/api/unlock",
+        method: "POST",
+        headers: { Host: `mac:${port}`, ...origin(), "Content-Length": "100" },
+      })
+      r.on("response", () => resolve("answered"))
+      r.on("error", () => resolve("cut"))
+      r.write("{")
+    })
+    expect(stalled).toBe("cut")
+    expect(Date.now() - t0).toBeLessThan(3000)
+  })
+
+  it("upload: one that stalls is ended, frees the device and leaves no part file", async () => {
+    const cookie = await approve()
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(64)])
+    const headers = {
+      Host: `mac:${port}`,
+      ...origin(),
+      Cookie: cookie,
+      "Content-Type": "image/png",
+    }
+    const stalled = await new Promise<string>((resolve) => {
+      const r = http.request({
+        host: "127.0.0.1",
+        port,
+        path: "/api/upload",
+        method: "POST",
+        headers,
+      })
+      r.on("response", () => resolve("answered"))
+      r.on("error", () => resolve("cut"))
+      r.write(png) // then nothing: past the idle allowance
+    })
+    expect(stalled).toBe("cut")
+    const runDir = path.join(dir, "uploads", "run")
+    await until(
+      () => !fs.existsSync(runDir) || fs.readdirSync(runDir).every((f) => !f.endsWith(".part")),
+    )
+    // The device may upload again (not "busy").
+    const ok = await request(port, "/api/upload", { method: "POST", headers, body: png })
+    expect(ok.status).toBe(200)
+  })
+
+  it("upload: past the cap mid-stream, the device stays busy until the body has drained", async () => {
+    const cookie = await approve()
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(64)])
+    const headers = {
+      Host: `mac:${port}`,
+      ...origin(),
+      Cookie: cookie,
+      "Content-Type": "image/png",
+    }
+    const r = http.request({
+      host: "127.0.0.1",
+      port,
+      path: "/api/upload",
+      method: "POST",
+      headers,
+    })
+    r.on("error", () => {})
+    const answered = new Promise<number>((resolve) =>
+      r.on("response", (res) => resolve(res.statusCode!)),
+    )
+    r.write(Buffer.concat([png, Buffer.alloc(10 * 1024 * 1024 + 1)]))
+    expect(await answered).toBe(413)
+    // Still sending the rest: another upload from the device waits.
+    r.write(Buffer.alloc(16))
+    expect(
+      (await request(port, "/api/upload", { method: "POST", headers, body: png })).status,
+    ).toBe(429)
+    r.end()
+    await until(() => r.writableFinished)
+    await new Promise((res) => setTimeout(res, 100))
+    expect(
+      (await request(port, "/api/upload", { method: "POST", headers, body: png })).status,
+    ).toBe(200)
+  })
+
+  it("a stalled unlock: cut at the route's limit, and its handler finishes", async () => {
+    const before = statuses.filter((m) => m.t === "rpc").length
+    const cut = await new Promise<string>((resolve) => {
+      const r = http.request({
+        host: "127.0.0.1",
+        port,
+        path: "/api/unlock",
+        method: "POST",
+        headers: { Host: `mac:${port}`, ...origin(), "Content-Length": "100" },
+      })
+      r.on("response", () => resolve("answered"))
+      r.on("error", () => resolve("cut"))
+      r.write('{"pin":"1')
+    })
+    expect(cut).toBe("cut")
+    await new Promise((r) => setTimeout(r, 100))
+    // Its body came back empty: it asked main nothing (the handler ran to its end, no hang).
+    expect(statuses.filter((m) => m.t === "rpc").length).toBe(before)
   })
 
   it("reports a missing CLI", async () => {

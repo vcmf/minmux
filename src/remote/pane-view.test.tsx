@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import { PaneView, type PaneViewProps } from "./pane-view"
 
 vi.mock("@xterm/xterm", () => ({
@@ -142,8 +142,251 @@ describe("PaneView", () => {
     expect(screen.getByLabelText("Send")).toBeDisabled()
   })
 
+  it("the + sheet: Attach an image and Cancel; none for view-only devices", () => {
+    setup()
+    fireEvent.click(screen.getByLabelText("More actions"))
+    const sheet = screen.getByRole("dialog", { name: "More actions" })
+    expect(within(sheet).getByText("Attach an image")).toBeInTheDocument()
+    expect(within(sheet).queryByText(/Stop/)).toBeNull()
+    fireEvent.click(within(sheet).getByText("Cancel"))
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("attach: one at a time (the sheet's Attach is off while one uploads)", async () => {
+    let finish: (r: Response) => void = () => {}
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((r) => (finish = r))),
+    )
+    const { r } = setup()
+    const input = r.container.querySelector("input[type=file]") as HTMLInputElement
+    const f = new File([new Uint8Array([1])], "a.png", { type: "image/png" })
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [f] } })
+    })
+    expect(screen.getByText("Attaching…")).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "look" } })
+    expect(screen.getByLabelText("Send")).toBeDisabled() // not before the path is in
+    fireEvent.click(screen.getByLabelText("More actions"))
+    expect(screen.getByText("Attach an image").closest("button")).toBeDisabled()
+    await act(async () => finish(new Response(JSON.stringify({ path: "/up/a.png" }))))
+    expect(screen.getByText("Attach an image").closest("button")).not.toBeDisabled()
+    vi.unstubAllGlobals()
+  })
+
+  it("an interrupt in the transcript shows as a divider; last and idle, it asks what next", () => {
+    const { push } = setup()
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [
+        { id: "u", kind: "user", text: "go" },
+        { id: "i", kind: "interrupted" },
+      ],
+    })
+    expect(screen.getByText("Interrupted")).toBeInTheDocument()
+    expect(screen.getByText("What should Claude do instead?")).toBeInTheDocument()
+  })
+
+  it("sub-agents: rows from the transcript, the bar and its list from the graph", () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const now = Date.now()
+    const { push } = setup({
+      workingSince: now - 220_000, // when this page first saw it working
+      clockOffset: 5_000, // the computer's clock runs 5 s ahead
+      pane: pane({
+        working: true,
+        status: "working",
+        color: "#4ec97a",
+        agents: [
+          {
+            id: "a",
+            type: "code-review",
+            status: "working",
+            tool: "Read",
+            tokens: 79_900,
+            since: now + 5_000 - 65_000, // the computer's clock
+          },
+          { id: "b", type: "plan", status: "done", since: now - 30_000 },
+        ],
+      }),
+    })
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [
+        { id: "u", kind: "user", text: "review it" },
+        {
+          id: "t0",
+          kind: "tool",
+          name: "Agent",
+          summary: "plan it",
+          agent: { type: "plan", description: "Plan it" },
+          at: now - 30_000,
+          done: now - 8_000,
+          result: "ok",
+        },
+        {
+          id: "t1",
+          kind: "tool",
+          name: "Agent",
+          summary: "Review PR 212",
+          agent: { type: "code-review", description: "Review PR 212" },
+          at: now + 5_000 - 65_000, // the computer's clock
+        },
+        { id: "t2", kind: "tool", name: "Bash", summary: "npm test" },
+      ],
+    })
+    expect(screen.getByText("Claude · working · 1 agent")).toBeInTheDocument()
+    expect(screen.getByText("code-review · Review PR 212")).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "running" })).toBeInTheDocument()
+    expect(screen.getByText("1m 5s")).toBeInTheDocument()
+    const bar = screen.getByRole("button", { name: /Working · 1 background agent/ })
+    expect(bar).toHaveTextContent("3m 40s")
+    fireEvent.click(bar)
+    expect(screen.getByText("waiting on 1")).toBeInTheDocument()
+    expect(screen.getByText("Bash · npm test")).toBeInTheDocument()
+    expect(screen.getByText("1m 5s · ↓ 80k")).toBeInTheDocument() // the offset applied
+    expect(screen.getByText("done")).toBeInTheDocument() // the graph says done: no duration
+    // The chat row for the finished call keeps its own times (22 s).
+    expect(screen.getByText("22s")).toBeInTheDocument()
+    vi.useRealTimers()
+  })
+
+  it("a resultless call whose turn is over is stopped (no ring, no tick); a failed one says so", () => {
+    const { push, r } = setup({ pane: pane({ status: "idle" }) })
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [
+        {
+          id: "a",
+          kind: "tool",
+          name: "Agent",
+          summary: "x",
+          agent: { type: "Explore", description: "Look" },
+          at: Date.now() - 60_000,
+        },
+        {
+          id: "b",
+          kind: "tool",
+          name: "Agent",
+          summary: "y",
+          agent: { type: "plan", description: "Plan" },
+          result: "boom",
+          error: true,
+        },
+      ],
+    })
+    const [a, b] = [...r.container.querySelectorAll(".agent-call")]
+    expect(a!.className).toContain("stopped")
+    expect(a!.querySelector(".ring")).toBeNull()
+    expect(a).not.toHaveTextContent(/\ds/)
+    expect(b!.className).toContain("failed")
+    expect(within(b as HTMLElement).getByRole("img", { name: "failed" })).toBeInTheDocument()
+  })
+
+  it("an attach error goes after a while", async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 500 })),
+    )
+    const { r } = setup()
+    const input = r.container.querySelector("input[type=file]") as HTMLInputElement
+    await act(async () => {
+      fireEvent.change(input, {
+        target: { files: [new File([new Uint8Array([1])], "a.png", { type: "image/png" })] },
+      })
+    })
+    expect(screen.getByText("Couldn't attach that image.")).toBeInTheDocument()
+    act(() => void vi.advanceTimersByTime(6000))
+    expect(screen.queryByText("Couldn't attach that image.")).toBeNull()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it("a background call: 'in background', no ring, no duration", () => {
+    const { push, r } = setup({ pane: pane({ working: true, status: "working" }) })
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [
+        {
+          id: "b",
+          kind: "tool",
+          name: "Agent",
+          summary: "x",
+          agent: { type: "general-purpose", description: "Watch CI", background: true },
+          at: Date.now() - 60_000,
+          done: Date.now() - 59_000,
+          result: "Async agent launched",
+        },
+      ],
+    })
+    const row = r.container.querySelector(".agent-call")!
+    expect(row).toHaveTextContent("in background")
+    expect(row.querySelector(".ring")).toBeNull()
+    expect(row).not.toHaveTextContent(/\ds/)
+  })
+
+  it("attach: a path with spaces goes quoted", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ path: "C:\\Users\\John Smith\\up\\a.png" })),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    const { sent, r } = setup()
+    const input = r.container.querySelector("input[type=file]") as HTMLInputElement
+    const f = new File([new Uint8Array([1])], "a.png", { type: "image/png" })
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [f] } })
+    })
+    fireEvent.click(screen.getByLabelText("Send"))
+    expect(sent[sent.length - 1]).toMatchObject({ text: '"C:\\Users\\John Smith\\up\\a.png"' })
+    vi.unstubAllGlobals()
+  })
+
+  it("attach: uploads the image, sends its path with the message", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ path: "/up/abc.png" })))
+    vi.stubGlobal("fetch", fetchMock)
+    const { sent, r } = setup()
+    const input = r.container.querySelector("input[type=file]") as HTMLInputElement
+    const f = new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" })
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [f] } })
+    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/upload",
+      expect.objectContaining({ method: "POST" }),
+    )
+    expect(screen.getByText("shot.png")).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "look" } })
+    fireEvent.click(screen.getByLabelText("Send"))
+    expect(sent[sent.length - 1]).toMatchObject({ t: "send", text: "look /up/abc.png" })
+    vi.unstubAllGlobals()
+  })
+
+  it("tool icons: a skill and an artifact", () => {
+    const { push, r } = setup()
+    push({
+      t: "chat",
+      pane: "p",
+      reset: true,
+      items: [
+        { id: "s", kind: "tool", name: "Skill", summary: "run-minmux" },
+        { id: "a", kind: "tool", name: "Artifact", summary: "publish" },
+      ],
+    })
+    expect(r.container.querySelectorAll("svg.tool-icon")).toHaveLength(2)
+  })
+
   it("view-only and unavailable panes", () => {
     const { push } = setup({ permission: "view", pane: pane({ kind: "shell", agent: undefined }) })
+    expect(screen.queryByLabelText("More actions")).toBeNull()
     expect(screen.getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true")
     fireEvent.click(screen.getByRole("tab", { name: "Chat" }))
     expect(screen.getByLabelText("Message")).toBeDisabled()

@@ -12,6 +12,7 @@ export type { ClientInfo, HostStatus }
 export interface HostConfig {
   port: number
   staticDir: string // the built web app (out/renderer)
+  uploadDir?: string // where images devices attach are saved (one folder per run of minmux)
   devUrl?: string // dev builds: proxy the web app to the Vite dev server
 }
 

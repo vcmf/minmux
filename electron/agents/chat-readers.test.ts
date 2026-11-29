@@ -9,6 +9,7 @@ import { ChatLog, FIRST_READ_MAX, JsonlChat, MAX_ITEMS } from "./chat-log"
 import { claudeChat, toolSummary } from "./claude-chat"
 import { codexChat } from "./codex-chat"
 import { OpenCodeChat, opencodeItem } from "./opencode-chat"
+import { subagentCall } from "./subagent-call"
 
 const tmp = (name: string) => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "chat-")), name)
 const line = (o: unknown) => JSON.stringify(o) + "\n"
@@ -93,7 +94,15 @@ describe("Claude transcript", () => {
     )
     const r = claudeChat(["/nope", f])
     const items = await r.read()
-    expect(items.map((i) => i.kind)).toEqual(["user", "assistant", "tool", "question"])
+    // An interrupt (Esc) is a divider, never the user's text.
+    expect(items.map((i) => i.kind)).toEqual([
+      "user",
+      "interrupted",
+      "assistant",
+      "tool",
+      "question",
+    ])
+    items.splice(1, 1)
     expect(items[2]).toMatchObject({
       name: "Edit",
       summary: "/a.ts",
@@ -137,6 +146,118 @@ describe("Claude transcript", () => {
     expect(toolSummary("Grep", { pattern: "x" })).toBe("x")
     expect(toolSummary("Weird", {})).toBe("Weird")
     expect(toolSummary("Long", { command: "a".repeat(300) })).toHaveLength(201)
+  })
+
+  it("a sub-agent call: its type and description, start and end times", async () => {
+    const f = tmp("task.jsonl")
+    fs.writeFileSync(
+      f,
+      line({
+        type: "user",
+        uuid: "u1",
+        timestamp: "2026-11-28T10:00:00.000Z",
+        message: { content: "review it" },
+      }) +
+        line({
+          type: "assistant",
+          uuid: "a1",
+          timestamp: "2026-11-28T10:00:05.000Z",
+          message: {
+            content: [
+              {
+                type: "tool_use",
+                id: "t1",
+                name: "Agent",
+                input: { description: "Review PR 212", subagent_type: "code-review", prompt: "…" },
+              },
+              {
+                type: "tool_use",
+                id: "t2",
+                name: "Task",
+                input: { prompt: "Find callers\nof x", run_in_background: true },
+              },
+            ],
+          },
+        }) +
+        line({
+          type: "user",
+          uuid: "r1",
+          timestamp: "2026-11-28T10:01:10.000Z",
+          message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "Looks fine" }] },
+        }),
+    )
+    const items = await claudeChat([f]).read()
+    const t0 = Date.parse("2026-11-28T10:00:00.000Z")
+    expect(items[0]).toMatchObject({ kind: "user", at: t0 })
+    expect(items[1]).toMatchObject({
+      kind: "tool",
+      name: "Agent",
+      agent: { type: "code-review", description: "Review PR 212" },
+      at: t0 + 5000,
+      done: t0 + 70_000,
+      result: "Looks fine",
+    })
+    expect(items[2]).toMatchObject({
+      agent: { type: "general-purpose", description: "Find callers", background: true },
+    })
+    expect(items[2]).not.toHaveProperty("done")
+    expect(items[1]).not.toHaveProperty("stopped")
+    expect(subagentCall({ description: "d".repeat(500) }).description).toHaveLength(200)
+    // An interrupt cut the other short: its reader says so (the phone reads the flag).
+    fs.appendFileSync(
+      f,
+      line({
+        type: "user",
+        uuid: "r2",
+        message: {
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "t2",
+              is_error: true,
+              content: "[Request interrupted by user for tool use]",
+            },
+          ],
+        },
+      }),
+    )
+    const r = claudeChat([f])
+    const all = await r.read()
+    expect(all.find((i) => i.id === "a1:1")).toMatchObject({ stopped: true })
+    // A refused call is cut short too (Claude Code's own wording), not a failure.
+    const g = tmp("refused.jsonl")
+    const use = (id: string) =>
+      line({
+        type: "assistant",
+        uuid: `a${id}`,
+        message: { content: [{ type: "tool_use", id, name: "Agent", input: { description: id } }] },
+      })
+    const res = (id: string, text: string) =>
+      line({
+        type: "user",
+        uuid: `r${id}`,
+        message: {
+          content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: text }],
+        },
+      })
+    fs.writeFileSync(
+      g,
+      use("x") +
+        res(
+          "x",
+          "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file).",
+        ) +
+        use("y") +
+        res("y", "Permission for this tool use was denied. The tool use was rejected.") +
+        use("z") +
+        res("z", "Agent crashed: out of memory"),
+    )
+    const got = await claudeChat([g]).read()
+    expect(got.map((i) => (i as { stopped?: boolean }).stopped ?? false)).toEqual([
+      true,
+      true,
+      false,
+    ])
   })
 
   it("no file yet: nothing", async () => {
@@ -196,10 +317,24 @@ describe("Codex rollout", () => {
           }),
           call_id: "c3",
         }) +
-        ri({ type: "function_call_output", call_id: "c3", output: "X" }),
+        ri({ type: "function_call_output", call_id: "c3", output: "X" }) +
+        line({
+          type: "event_msg",
+          timestamp: "2026-11-28T10:00:00.000Z",
+          payload: { type: "turn_aborted", reason: "interrupted" },
+        }) +
+        line({ type: "event_msg", payload: { type: "turn_aborted", reason: "replaced" } }),
     )
     const items = await codexChat([f]).read()
-    expect(items.map((i) => i.kind)).toEqual(["user", "assistant", "tool", "tool", "question"])
+    expect(items.map((i) => i.kind)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "tool",
+      "question",
+      "interrupted",
+    ])
+    expect(items[5]).toMatchObject({ at: Date.parse("2026-11-28T10:00:00.000Z") })
     expect(items[0]).toMatchObject({ text: "add a test" })
     expect(items[2]).toMatchObject({ name: "shell", summary: "npm test", result: "ok" })
     expect(items[3]).toMatchObject({ name: "exec", summary: 'cat "a b"', result: "done" })
@@ -264,6 +399,36 @@ describe("OpenCode database", () => {
       }),
     ).toMatchObject({ kind: "question", answer: "yes" })
     expect(opencodeItem({ id: "x", role: null, data: "{bad" })).toBeNull()
+    // Its task tool starts a sub-agent: running until it has output, with its times.
+    const task = (state: object) =>
+      opencodeItem({
+        id: "t",
+        role: "assistant",
+        data: JSON.stringify({ type: "tool", tool: "task", state }),
+      })
+    const input = { description: "Explore x", subagent_type: "general", prompt: "…" }
+    const running = task({ status: "running", input, time: { start: 1000 } })
+    expect(running).toMatchObject({
+      agent: { type: "general", description: "Explore x" },
+      at: 1000,
+    })
+    expect(running).not.toHaveProperty("done")
+    expect(
+      task({ status: "completed", input, output: "ok", time: { start: 1000, end: 9000 } }),
+    ).toMatchObject({ done: 9000, result: "ok" })
+    // Completed with no output is done too.
+    expect(task({ status: "completed", input, time: { start: 1000, end: 4000 } })).toMatchObject({
+      done: 4000,
+      result: "",
+    })
+    // Only its own sub-agent tool: Claude's name means nothing here.
+    expect(
+      opencodeItem({
+        id: "c",
+        role: "assistant",
+        data: JSON.stringify({ type: "tool", tool: "Task", state: { input } }),
+      }),
+    ).not.toHaveProperty("agent")
   })
 })
 

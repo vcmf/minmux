@@ -475,6 +475,45 @@ matrix, apart from the renderer's reducer and its known flaw. Main feeds it ever
   `snippet`, `pr`; `RemoteTab.sub`). Not on the phone (yet): the sidebar's lines for the folder
   an agent works in when it isn't the shell's ("in …", "edits …") and their PRs.
 
+**As built, the chat's next round (2026-11-28/29):**
+
+- **Sub-agents.** Two sources, not paired: they may briefly disagree.
+  - **Chat rows: the transcript.** A sub-agent call (Claude's `Task` / `Agent`, OpenCode's
+    `task`; the tool names live in `agents/subagent-call.ts`) is a 44px row with its type and
+    description: a ring while running, a check once its result is in, "stopped" when its reader
+    flags the result as the user's interrupt. A background call (`run_in_background`) reads "in
+    background" once its instant "launched" result arrives, with no ring and no duration. A
+    duration only from the call's own times (`at`, and `done` for a foreground result).
+  - **The list and the header count: the desktop's agent graph.** Each pane's lead sends its
+    current tool and its sub-agents (type, status, tool, output tokens, depth, first seen) in
+    `RemotePane.agents`, built with the rest of the pane list (same push, same throttle; the
+    renderer stamps when it first saw each one, only while a device is connected). Running ones
+    come first, 12 at most. The welcome carries the computer's clock (`now`), and the page
+    offsets those times by it. Claude's untyped sub-agents read "general-purpose" on both sides.
+  - The bar's timer counts from when this page first saw the pane working (its own clock), so a
+    turn Claude starts by itself, or a trimmed history, still times right. The header reads
+    "Claude · working · 2 agents".
+- **Interrupted, in history.** Claude's `[Request interrupted by user…]` and Codex's
+  `turn_aborted` (reason "interrupted") show as a red "Interrupted" divider; the last one, with
+  the agent idle, asks "What should Claude do instead?".
+- **Attach an image** (the "+" sheet, its only item for now). `POST /api/upload` on the worker:
+  our page's Origin, an approved device that may send, `image/png|jpeg|gif|webp` whose first
+  bytes agree, at most 10 MB (an oversize body is drained, so the page hears 413), one at a time
+  per device ("busy" otherwise; the sheet's item is off meanwhile). An upload may take up to 15
+  minutes as long as bytes keep coming (30 s idle ends it); every other request still ends at
+  15 s. Saved as `configDir()/remote-uploads/<run>/<random>.<ext>` (0600, folder 0700);
+  week-old files are swept at start and hourly, and an earlier run's folder once it's empty. The message carries the path, quoted when it has spaces: Claude
+  Code and Codex both read an image from a path in the prompt. Not for ssh panes (the file is
+  on this machine). For a WSL pane, main rewrites upload paths in the message to
+  `/mnt/<drive>/…`.
+- The Skill tool shows Phosphor's Lightning, the Artifact tool its Browser icon; tool and agent
+  rows turn Geist Mono's ligatures off (`-- --` stays two dashes).
+- **Deferred: queued messages and Stop.** Built and reviewed in this round, then cut: the
+  phone-side queue and a screen- or hook-based stop kept finding edge cases. They come back in a
+  simpler design that leans on the agent's own mid-turn queue. Meanwhile Send stays off while
+  the agent works (as before); a device with the keys permission queues and stops from the
+  Terminal view's keys bar (Enter, Esc).
+
 ## Remote in the sidebar (2026-11-28)
 
 The desktop sidebar is one scrolling list: **Sessions** (this computer's tabs), then **Remote**

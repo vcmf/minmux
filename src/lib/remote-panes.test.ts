@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { emptyGraph, reduceAgentEvent, type AgentEvent } from "./agent-graph"
 import { makeLeaf, splitNode } from "./pane-tree"
-import { buildRemotePanes, samePanes } from "./remote-panes"
+import { buildRemotePanes, FirstSeen, remoteSubAgents, samePanes } from "./remote-panes"
 import type { Session, Tab } from "../types"
 
 const session = (id: string, over: Partial<Session> = {}): Session => ({
@@ -176,5 +176,114 @@ describe("buildRemotePanes", () => {
     })
     expect(samePanes(one, two)).toBe(true)
     expect(samePanes(null, two)).toBe(false)
+  })
+})
+
+describe("sub-agents on the phone", () => {
+  it("the lead's tool and its sub-agents, with first-seen times; forgotten once gone", () => {
+    let now = 1000
+    const seen = new FirstSeen(() => now)
+    const sessions = { a: session("a") }
+    const tabs = [tab("t1", makeLeaf("p1", "a"), "a")]
+    let agents = graph([
+      { event: "SessionStart", sessionId: "s1", paneId: "a" },
+      { event: "UserPromptSubmit", sessionId: "s1", paneId: "a" },
+      { event: "PreToolUse", sessionId: "s1", paneId: "a", toolName: "Bash" },
+      { event: "SubagentStart", sessionId: "s1", paneId: "a", agentId: "x", agentType: "Explore" },
+      { event: "PreToolUse", sessionId: "s1", paneId: "a", agentId: "x", toolName: "Grep" },
+      {
+        event: "TokenUsage",
+        sessionId: "s1",
+        agentId: "x",
+        tokens: { context: 5, output: 12_400 },
+      },
+    ])
+    const build = () =>
+      buildRemotePanes({ tabs, sessions, agents, home: "/Users/me", started: () => true, seen })
+        .panes[0]!
+    expect(build()).toMatchObject({
+      tool: "Bash",
+      agents: [
+        { id: "x", type: "Explore", status: "working", tool: "Grep", tokens: 12_400, since: 1000 },
+      ],
+    })
+    now = 5000
+    agents = reduceAgentEvent(agents, {
+      event: "SubagentStop",
+      sessionId: "s1",
+      paneId: "a",
+      agentId: "x",
+    })
+    const done = build().agents![0]!
+    expect(done).toMatchObject({ status: "done", since: 1000 })
+    expect(done.tool).toBeUndefined()
+    // A new turn drops it: its times are forgotten, a later one with the same id starts fresh.
+    agents = reduceAgentEvent(agents, { event: "UserPromptSubmit", sessionId: "s1", paneId: "a" })
+    expect(build().agents).toBeUndefined()
+    now = 9000
+    expect(seen.get("x")).toBe(9000)
+  })
+})
+
+describe("many sub-agents", () => {
+  it("running ones are never cut off by finished ones; nested ones say their depth", () => {
+    const evs: AgentEvent[] = [
+      { event: "SessionStart", sessionId: "s1", paneId: "a" },
+      { event: "UserPromptSubmit", sessionId: "s1", paneId: "a" },
+    ]
+    for (let i = 0; i < 14; i++) {
+      evs.push({ event: "SubagentStart", sessionId: "s1", paneId: "a", agentId: `d${i}` })
+      evs.push({ event: "SubagentStop", sessionId: "s1", paneId: "a", agentId: `d${i}` })
+    }
+    evs.push({ event: "SubagentStart", sessionId: "s1", paneId: "a", agentId: "run" })
+    evs.push({
+      event: "SubagentStart",
+      sessionId: "s1",
+      paneId: "a",
+      agentId: "kid",
+      parentAgentId: "run",
+    })
+    const agents = graph(evs)
+    const lead = agents.nodes["root:s1"]!
+    let t = 0
+    const seen = new FirstSeen(() => ++t)
+    const list = remoteSubAgents(agents, lead, seen)
+    // Every one was stamped, the 4 left off the list too (they keep their first-seen time).
+    seen.sweep()
+    expect(seen.get("d13")).toBe(14)
+    expect(list).toHaveLength(12)
+    expect(list.slice(0, 2).map((a) => [a.id, a.depth])).toEqual([
+      ["run", undefined],
+      ["kid", 2],
+    ])
+    // Claude's untyped sub-agent is labelled as Claude runs it.
+    expect(list[0]!.type).toBe("general-purpose")
+  })
+})
+
+describe("sub-agent subtrees", () => {
+  it("a done parent with a running child goes first, the child right under it", () => {
+    const evs: AgentEvent[] = [
+      { event: "SessionStart", sessionId: "s1", paneId: "a" },
+      { event: "UserPromptSubmit", sessionId: "s1", paneId: "a" },
+      { event: "SubagentStart", sessionId: "s1", paneId: "a", agentId: "done1" },
+      { event: "SubagentStop", sessionId: "s1", paneId: "a", agentId: "done1" },
+      { event: "SubagentStart", sessionId: "s1", paneId: "a", agentId: "par" },
+      {
+        event: "SubagentStart",
+        sessionId: "s1",
+        paneId: "a",
+        agentId: "kid",
+        parentAgentId: "par",
+      },
+      { event: "SubagentStop", sessionId: "s1", paneId: "a", agentId: "par" },
+    ]
+    const agents = graph(evs)
+    const list = remoteSubAgents(agents, agents.nodes["root:s1"]!)
+    expect(list.map((a) => [a.id, a.status, a.depth])).toEqual([
+      ["par", "done", undefined],
+      ["kid", "working", 2],
+      ["done1", "done", undefined],
+    ])
   })
 })

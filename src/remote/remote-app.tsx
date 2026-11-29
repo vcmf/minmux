@@ -8,6 +8,7 @@ import type {
   SessionState,
 } from "../lib/remote-protocol"
 import { PaneView } from "./pane-view"
+import { workingSince } from "./turn-state"
 import { AGENT } from "./pane-lines"
 import { prStateUi } from "../lib/pane-git"
 import { PaneIcon } from "./pane-icon"
@@ -143,6 +144,10 @@ function Connected() {
   const [permission, setPermission] = useState<Permission>("view")
   const [epoch, setEpoch] = useState(0) // bumps on each welcome (a pane screen re-watches)
   const linkRef = useRef<Link | null>(null)
+  // When this page first saw each pane working (the working bar's timer), and the computer's
+  // clock against this one's (its sub-agents' times).
+  const since = useRef<Record<string, number>>({})
+  const [clockOffset, setClockOffset] = useState(0)
   const listeners = useRef(new Set<(m: HostMessage) => void>())
   const subscribe = useCallback((fn: (m: HostMessage) => void) => {
     listeners.current.add(fn)
@@ -157,9 +162,13 @@ function Connected() {
       onState: setLink,
       visible: () => document.visibilityState === "visible",
       onMessage: (m) => {
-        if (m.t === "panes") setPanes(m.panes)
+        if (m.t === "panes") {
+          since.current = workingSince(since.current, m.panes.panes, Date.now())
+          setPanes(m.panes)
+        }
         if (m.t === "welcome") {
           setPermission(m.permission)
+          if (typeof m.now === "number") setClockOffset(m.now - Date.now())
           setEpoch((e) => e + 1)
         }
         for (const fn of listeners.current) fn(m)
@@ -244,6 +253,8 @@ function Connected() {
             subscribe={subscribe}
             outbox={outbox}
             onBack={back}
+            workingSince={since.current[pane.id]}
+            clockOffset={clockOffset}
           />
         )}
       />

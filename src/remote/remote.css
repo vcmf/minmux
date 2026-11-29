@@ -301,7 +301,8 @@ textarea:focus-visible {
   width: 20px;
 }
 .pane-head .pane-icon {
-  margin-right: 8px;
+  margin-right: 6px;
+  width: 18px;
 }
 .needs .sub {
   color: #c9a873;
@@ -478,8 +479,8 @@ textarea:focus-visible {
 .pane-head {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 8px 12px 10px 4px;
+  gap: 2px;
+  padding: 8px 8px 10px 4px;
   border-bottom: 1px solid var(--border);
 }
 .back {
@@ -516,6 +517,13 @@ textarea:focus-visible {
 .pane-status .dot {
   width: 6px;
   height: 6px;
+  flex: none;
+}
+.pane-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .view-toggle {
   display: flex;
@@ -526,12 +534,12 @@ textarea:focus-visible {
 }
 .view-toggle button {
   height: 34px;
-  padding: 0 12px;
+  padding: 0 8px;
   border: 0;
   border-radius: 9px;
   background: none;
   color: var(--dim);
-  font: 500 12.5px var(--sans);
+  font: 500 12px var(--sans);
 }
 .view-toggle button.on {
   background: #2a2a2f;
@@ -698,6 +706,7 @@ textarea:focus-visible {
   font: 12px var(--mono);
   color: var(--dim);
 }
+
 .tool-head {
   display: flex;
   align-items: center;
@@ -907,14 +916,6 @@ textarea:focus-visible {
   min-height: 44px;
   color: var(--dim);
 }
-.working-note {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 20px;
-  font-size: 13px;
-  color: var(--dim);
-}
 .dots {
   display: flex;
   gap: 4px;
@@ -923,7 +924,7 @@ textarea:focus-visible {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--dot, var(--accent));
   animation: pulse 1.2s ease-in-out infinite;
 }
 .dots span:nth-child(2) {
@@ -986,20 +987,38 @@ textarea:focus-visible {
   opacity: 0.45;
 }
 
-/* The message box: a pill with a round send button. */
-.composer {
+/* The message box: a round "more" button, then a pill with a round send button. */
+.compose-row {
   display: flex;
   align-items: flex-end;
   gap: 8px;
   margin: 8px 12px calc(10px + env(safe-area-inset-bottom));
+}
+.terminal-view + .compose-row,
+.keys-bar + .compose-row {
+  margin-top: 0;
+}
+.more {
+  width: 54px;
+  height: 54px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--sheet);
+  border: 1px solid var(--border2);
+  color: var(--text);
+}
+.composer {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
   padding: 6px 6px 6px 18px;
   background: var(--sheet);
   border: 1px solid var(--border2);
   border-radius: 24px;
-}
-.terminal-view + .composer,
-.keys-bar + .composer {
-  margin-top: 0;
 }
 .composer textarea {
   flex: 1;
@@ -1031,4 +1050,308 @@ textarea:focus-visible {
 .send:disabled {
   background: var(--raised);
   color: var(--dim);
+}
+
+/* A sub-agent call in the conversation: one 44px row. */
+.agent-call {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font: 12px var(--mono);
+  color: var(--dim);
+}
+.agent-call-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.agent-call-time {
+  flex: none;
+}
+.ring {
+  flex: none;
+  animation: spin 1.1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ring {
+    animation: none;
+  }
+}
+
+/* Where the agent was stopped. */
+.interrupted {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+}
+.interrupted-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+.interrupted .rule {
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.interrupted-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 11px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--red);
+}
+.interrupted-ask {
+  font-size: 14px;
+  color: var(--dim);
+}
+.stop-square {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 3px;
+  background: var(--red);
+}
+.stop-square.tiny {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+
+/* While the agent works: one line above the message box, opening to its agents. */
+.agents-bar {
+  display: flex;
+  flex-direction: column;
+  margin: 0 12px 8px;
+  max-height: 46dvh;
+  overflow-y: auto;
+  background: var(--sheet);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+}
+.agents-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 14px 0 16px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  font: 500 14px var(--sans);
+}
+.agents-title {
+  flex: 1;
+  min-width: 0;
+}
+.agents-time {
+  font: 12px var(--mono);
+  color: var(--dim);
+}
+.agents-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px 8px;
+}
+.agent-row {
+  display: flex;
+  gap: 12px;
+  padding: 10px 8px;
+  border-radius: 12px;
+}
+.agent-row.main {
+  background: var(--elev);
+}
+.agent-row > svg,
+.agent-row > .pane-icon {
+  margin-top: 2px;
+  flex: none;
+}
+.agent-lines {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.agent-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.agent-meta {
+  flex: none;
+  font: 12px var(--mono);
+  color: var(--dim);
+}
+.agent-sub {
+  font: 12px var(--mono);
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-row.done .agent-top {
+  color: var(--dim);
+}
+
+/* Notes and attached images above the message box. */
+.compose-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 18px 4px;
+  font: 11px var(--mono);
+  color: var(--dim);
+}
+.attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 12px 6px;
+}
+.attached-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border-radius: 999px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  font: 12px var(--mono);
+  color: var(--text);
+}
+.attached-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attached-chip button {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--dim);
+}
+
+/* The "+" sheet of more actions. */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgba(0, 0, 0, 0.45);
+}
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 10px 16px calc(30px + env(safe-area-inset-bottom));
+  background: var(--sheet);
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 28px 28px 0 0;
+  box-shadow: 0 -24px 60px rgba(0, 0, 0, 0.6);
+}
+.sheet-grip {
+  align-self: center;
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: #3a3a40;
+}
+.sheet-group {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+}
+.sheet-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+.sheet-item + .sheet-item {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.sheet-icon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--elev);
+}
+.sheet-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sheet-title {
+  font-size: 15px;
+  font-weight: 500;
+}
+.sheet-sub {
+  font-size: 13px;
+  color: var(--dim);
+}
+.sheet-cancel {
+  min-height: 52px;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  color: var(--dim);
+  font: 500 15px var(--sans);
+}
+
+/* Commands read as typed: Geist Mono's ligatures join "-- --" into one rule. Last in the file:
+   a later `font` shorthand would turn them back on. */
+.tool,
+.tool *,
+.agent-call,
+.agent-call *,
+.agents-bar,
+.agents-bar * {
+  font-variant-ligatures: none;
 }
