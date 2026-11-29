@@ -46,6 +46,8 @@ describe("ApprovalDialog", () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole("radio", { name: "Send" })).toBeNull()
     expect(screen.getByRole("radio", { name: "Type keys" })).toHaveAttribute("aria-checked", "true")
+    // Its key handling starts with the focus (one effect): wait for it on a busy runner.
+    await waitFor(() => expect(screen.getByRole("alertdialog")).toHaveFocus(), { timeout: 5000 })
     // Tab from the dialog goes to its first button, wraps, and never leaves it.
     fireEvent.keyDown(window, { key: "Tab" })
     expect(screen.getByRole("radio", { name: "Watch" })).toHaveFocus()
