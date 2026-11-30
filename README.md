@@ -193,9 +193,6 @@ The stack: Electron, React and TypeScript, built with electron-vite. Terminals a
 the WebGL renderer, with node-pty for the shells. Zustand holds the state,
 react-resizable-panels the layout, and Vitest runs the tests.
 
-Design and decisions live in [`docs/`](docs/): start with
-[ARCHITECTURE.md](docs/ARCHITECTURE.md) and [ROADMAP.md](docs/ROADMAP.md).
-
 ## Uninstall
 
 - macOS: delete `minmux.app` from `/Applications` (or `~/Applications`).
