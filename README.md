@@ -193,17 +193,6 @@ The stack: Electron, React and TypeScript, built with electron-vite. Terminals a
 the WebGL renderer, with node-pty for the shells. Zustand holds the state,
 react-resizable-panels the layout, and Vitest runs the tests.
 
-```
-electron/          main process: the PTYs, shell integration, git and gh, ssh
-  agents/          one adapter per agent (Claude Code, Codex, OpenCode): hooks, parsing, resume
-src/               the renderer (React)
-  terminal/        xterm and its PTY, kept outside React so a pane can move without a respawn
-  lib/             pure logic with unit tests: pane tree, workspace, session status, …
-  components/      top bar, sidebar, panes, panels and dialogs
-  settings/        settings schema and themes
-docs/              architecture, roadmap, gotchas, design docs
-```
-
 Design and decisions live in [`docs/`](docs/): start with
 [ARCHITECTURE.md](docs/ARCHITECTURE.md) and [ROADMAP.md](docs/ROADMAP.md).
 
