@@ -18,7 +18,7 @@
 <p align="center">If minmux looks useful to you, a ⭐ helps other people find it.</p>
 
 <p align="center">
-  <img src="docs/media/screenshot.jpg" alt="minmux in the dark theme: agent sessions grouped by folder in the sidebar, Claude Code running in the middle pane, and the Agents panel on the right" width="100%" />
+  <img src="docs/media/demo.gif" alt="minmux running Claude Code: an agent in the sidebar turns amber when it needs input, the Agents panel shows its sub-agents and processes, a folder tab lists the changed files and their diff, and the Fleet graph links a repo to its pull requests and agents" width="100%" />
 </p>
 
 **minmux** is a terminal (tabs, split panes, your real shells) for people who run coding agents
@@ -70,6 +70,12 @@ like. The agents themselves are not included: install `claude`, `codex` or `open
   </tr>
   <tr>
     <td colspan="2"><b>Pull requests.</b> A dialog with your PRs, the ones waiting for your review, and the focused pane's repo. Each row shows whether it is approved, behind its base, or still running CI, and stacked PRs sit under the PR they build on. Select one to read its description, conversation and review threads, follow its checks and commits as CI runs, request reviewers, comment, approve, update the branch, mark it ready, or merge it. It runs your own <code>gh</code>, and every account you're logged in to.<br /><br /><img src="docs/media/feat-prs.jpg" width="100%" alt="Pull requests dialog: a list of PRs with review and CI chips on the left, one PR's reviewers, merge box, live checks and commits on the right" /></td>
+  </tr>
+  <tr>
+    <td colspan="2"><b>Fleet graph.</b> A view tab that draws every repo with a live agent session. Open one and its pull requests and agent sessions sit around it: stacked PRs point to the PR they build on, red cards are failing CI or have conflicts, and each agent links to its sub-agents. The side panel lists the same PRs and sessions, and the ↗ on a card opens its PR in the pull requests dialog.<br /><br /><img src="docs/media/feat-fleet.jpg" width="100%" alt="Fleet graph: the rts repo in the centre, its pull requests around it with a chain of stacked PRs, agent cards on the left, and the repo's PRs and agent sessions in the side panel" /></td>
+  </tr>
+  <tr>
+    <td colspan="2"><b>Remote control from your phone.</b> Turn it on in Settings and open the address on a phone in your Tailscale tailnet. You get the panes of that minmux, which ones need you, and each agent's conversation; answer its question or send the next message from there. Only devices you approve on the desktop get in, and nothing goes through a server of ours. minmux on another machine can open the same panes as tabs.<br /><br /><img src="docs/media/feat-remote.jpg" width="100%" alt="minmux on the desktop with a Codex session waiting for input, and a phone showing that session with an Allow / Deny card for the command it wants to run" /></td>
   </tr>
   <tr>
     <td width="42%"><img src="docs/media/feat-notifications.png" width="100%" alt="Notification bell with an unread badge in the top bar" /></td>
